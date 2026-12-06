@@ -41,6 +41,21 @@ public interface IAppPlatform
     /// <summary>Gives up access to a folder or file rhome no longer uses.</summary>
     void Release(string id);
 
+    /// <summary>
+    /// Asks the user where to put a new file (on Android the system picker, which reaches any folder and any storage
+    /// app, e.g. a cloud drive) and writes <paramref name="contents"/> there. rhome keeps no access to it afterwards.
+    /// </summary>
+    /// <returns>What the user called the file, or null if the user cancelled.</returns>
+    /// <exception cref="IOException">The file couldn't be written.</exception>
+    Task<string?> SaveFileAsync(string suggestedName, string mimeType, byte[] contents);
+
+    /// <summary>
+    /// Asks the user for one file and reads it once (issue #53: a bank export to import). rhome keeps no access to it.
+    /// </summary>
+    /// <returns>The file, or null if the user cancelled.</returns>
+    /// <exception cref="IOException">The file couldn't be read, or is larger than <paramref name="maxBytes"/>.</exception>
+    Task<ReadFile?> ReadFileAsync(long maxBytes);
+
     /// <summary>The device's second screen (the Thor's bottom screen, issue #49), or null when the platform has none.</summary>
     ISecondScreen? SecondScreen => null;
 }
@@ -68,6 +83,10 @@ public interface ISecondScreen
 /// <param name="IsWhereAsked">Whether it's the folder the picker started in; null when the picker couldn't be started
 /// in a particular folder.</param>
 public sealed record PickedLocation(string Id, string DisplayName, bool? IsWhereAsked = null);
+
+/// <summary>A file the user picked, read in full (<see cref="IAppPlatform.ReadFileAsync"/>).</summary>
+/// <param name="Name">The file's name, for showing to the user.</param>
+public sealed record ReadFile(string Name, byte[] Contents);
 
 /// <summary>The running platform. Set by the head before the UI starts.</summary>
 public static class Host

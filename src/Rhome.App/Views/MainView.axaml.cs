@@ -141,7 +141,7 @@ public partial class MainView : UserControl
     {
         if (savesView is null)
         {
-            savesView = new SavesView(saves!);
+            savesView = new SavesView(saves!, new BankFiles(Host.Platform!, pending!));
             savesView.SetUpAgain += ShowSetup;
             savesView.Opened += ShowSave;
             savesView.OpenBank += ShowBank;

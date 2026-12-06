@@ -243,4 +243,25 @@ public sealed class TransferTests : IDisposable
         Assert.Null(pending.Bank.At(new BankSlot(1, 2)));
         Assert.NotEqual(0, pending.Save(platinum).GetBoxSlotAtIndex(0).Species); // back in Platinum's box, as the changes leave it
     }
+
+    /// <summary>An import (issue #53) may know an opened save by another ID: the save is matched to it from then on.</summary>
+    [Fact]
+    public async Task After_an_import_a_save_is_matched_to_the_imported_banks_record()
+    {
+        var pending = await Start();
+        var before = pending.Open(Opened(GameVersion.Pt)); // known for this session only, until a change is saved
+        var save = Read(PlatinumPath);
+        var record = new BankSave(Guid.NewGuid(), SaveDetector.GameOf(save), new TrainerInfo(save.OT, save.TID16, save.SID16),
+            "Platinum on the computer", null);
+        var bank = new Bank();
+        bank.Saves.Add(record);
+        platform.NextRead = new ReadFile("bank.json", BankJson.ToBytes(bank));
+        var files = new BankFiles(platform, pending);
+
+        files.Import((await files.PickImportAsync()).Import!, Now);
+
+        Assert.NotEqual(before, record.Id);
+        Assert.Equal(record.Id, pending.Open(Opened(GameVersion.Pt)));
+        Assert.Equal(record, Assert.Single(pending.Bank.Saves));
+    }
 }

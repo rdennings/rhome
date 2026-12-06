@@ -2,6 +2,7 @@ using Android.Content;
 using Android.Content.PM;
 using Android.OS.Storage;
 using Android.Provider;
+using Microsoft.Win32.SafeHandles;
 using Rhome.App;
 using Rhome.Core;
 using Rhome.FileSystem;
@@ -118,6 +119,76 @@ sealed class AndroidPlatform(MainActivity activity) : IAppPlatform
         catch (Java.Lang.SecurityException)
         {
             // Already gone.
+        }
+    }
+
+    /// <summary>
+    /// The system "save as" picker (ACTION_CREATE_DOCUMENT): the user picks a folder, in any storage app, and a name; the
+    /// picker creates the empty file and rhome writes it once. No lasting access is kept.
+    /// </summary>
+    public async Task<string?> SaveFileAsync(string suggestedName, string mimeType, byte[] contents)
+    {
+        var intent = new Intent(Intent.ActionCreateDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType(mimeType);
+        intent.PutExtra(Intent.ExtraTitle, suggestedName);
+
+        var (result, data) = await activity.StartForResultAsync(intent);
+        if (result != global::Android.App.Result.Ok || data?.Data is not { } document)
+            return null;
+
+        await Task.Run(() =>
+        {
+            // "wt" empties the file first, in case the picker handed back one that was already there.
+            using var stream = OpenDocument(document, "wt", FileAccess.Write);
+            stream.Write(contents);
+            stream.Flush(flushToDisk: true);
+        });
+        return new SafFile(Resolver, document).DisplayName;
+    }
+
+    /// <summary>The system file picker (ACTION_OPEN_DOCUMENT) for one file, read once without keeping access.</summary>
+    public async Task<ReadFile?> ReadFileAsync(long maxBytes)
+    {
+        var intent = new Intent(Intent.ActionOpenDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType("*/*"); // storage apps label .json files differently; the contents are checked anyway
+        intent.AddFlags(ActivityFlags.GrantReadUriPermission);
+
+        var (result, data) = await activity.StartForResultAsync(intent);
+        if (result != global::Android.App.Result.Ok || data?.Data is not { } document)
+            return null;
+
+        var name = new SafFile(Resolver, document).DisplayName;
+        var contents = await Task.Run(() =>
+        {
+            using var stream = OpenDocument(document, "r", FileAccess.Read);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[81920];
+            int read;
+            while ((read = stream.Read(chunk)) > 0)
+            {
+                if (buffer.Length + read > maxBytes)
+                    throw new IOException($"{name} is larger than {maxBytes / (1024 * 1024)} MB, so it isn't a rhome bank.");
+                buffer.Write(chunk, 0, read);
+            }
+            return buffer.ToArray();
+        });
+        return new ReadFile(name, contents);
+    }
+
+    /// <summary>A picked document as a .NET stream, through its file descriptor (as <see cref="SafSave"/> does).</summary>
+    FileStream OpenDocument(Uri document, string mode, FileAccess access)
+    {
+        try
+        {
+            using var pfd = Resolver.OpenFileDescriptor(document, mode)
+                ?? throw new IOException($"Android returned no file for {document.LastPathSegment}.");
+            return new FileStream(new SafeFileHandle(pfd.DetachFd(), ownsHandle: true), access, bufferSize: 0);
+        }
+        catch (Exception ex) when (ex is Java.IO.FileNotFoundException or Java.Lang.SecurityException or Java.Lang.IllegalArgumentException)
+        {
+            throw new IOException($"Android couldn't open {document.LastPathSegment}: {ex.Message}", ex);
         }
     }
 

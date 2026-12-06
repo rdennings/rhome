@@ -42,25 +42,32 @@ public sealed class PendingChanges
         this.storage = storage;
         store = new WithNewSaves(storage.Bank, this);
         runner = new ChangesetRunner(store, id => open.GetValueOrDefault(id)?.Location, storage.Backups);
+        Bank = Load();
+    }
+
+    /// <summary>Why the stored bank couldn't be read. Nothing can be staged then.</summary>
+    public string? LoadProblem { get; private set; }
+
+    Bank Load()
+    {
+        LoadProblem = null;
+        Restorable = null;
         try
         {
-            Bank = store.Load();
+            return store.Load();
         }
         catch (Exception ex) when (ex is BankFormatException or IOException or UnauthorizedAccessException)
         {
             // Never write over a bank rhome can't read: it may hold the only copy of someone's Pokémon.
-            Bank = new Bank();
             LoadProblem = $"bank.json couldn't be read, so the bank can't be changed until it's fixed or restored from a backup: {ex.Message}";
             // Only a file that was read and found damaged is worth replacing; one that couldn't be read at all may be fine.
             if (ex is BankFormatException)
                 Restorable = NewestBackup();
             if (Restorable is not null)
                 LoadProblem += " Open the bank to restore its newest backup.";
+            return new Bank();
         }
     }
-
-    /// <summary>Why the stored bank couldn't be read. Nothing can be staged then.</summary>
-    public string? LoadProblem { get; private set; }
 
     /// <summary>
     /// When the stored bank is damaged: its newest backup that reads, which <see cref="RestoreBackup"/> puts back (issue
@@ -110,6 +117,22 @@ public sealed class PendingChanges
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Reads the stored bank again after something other than a Save replaced it (an import, issue #53). Only when
+    /// nothing is pending: the pending changes were staged against the bank that was there. Opened saves are forgotten
+    /// too, because the new bank may know them by other IDs: each one is matched again when it's next opened.
+    /// </summary>
+    public void Reload()
+    {
+        if (!IsEmpty)
+            throw new InvalidOperationException("Save or discard the pending changes before the bank is replaced.");
+        open.Clear();
+        newSaves.Clear();
+        changeset = new Changeset();
+        preview = null;
+        Bank = Load();
     }
 
     /// <summary>The bank as the pending changes leave it.</summary>

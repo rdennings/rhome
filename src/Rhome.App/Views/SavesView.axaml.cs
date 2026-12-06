@@ -55,9 +55,11 @@ public partial class SavesView : UserControl, IDualScreen
         };
     }
 
-    public SavesView(MySaves saves) : this()
+    public SavesView(MySaves saves, BankFiles? bankFiles = null) : this()
     {
         this.saves = saves;
+        if (bankFiles is not null)
+            about.UseBank(bankFiles);
         ShowGames(); // what was known last time, before the check: no I/O
     }
 
