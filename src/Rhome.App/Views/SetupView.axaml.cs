@@ -138,6 +138,8 @@ public partial class SetupView : UserControl, IDualScreen
             AppLog.Write($"scanned {folder.Folder.Access.DisplayName}: {folder.State}, {folder.Files} files, " +
                          $"{folder.Saves} saves, {folder.Took.TotalMilliseconds:0} ms{(folder.Error is null ? "" : ": " + folder.Error)}");
         }
+        foreach (var file in result.Games.SelectMany(g => g.Copies).Where(f => f.Save is { IsDamaged: true }))
+            AppLog.Write(SaveText.Damaged(file));
         foreach (var problem in result.Problems)
             AppLog.Write(problem);
 

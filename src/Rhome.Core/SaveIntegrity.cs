@@ -49,18 +49,32 @@ public static class SaveIntegrity
         if (!detected.IsSupported)
             return (null, $"is a Gen {detected.Generation} save; rhome only works with the GBA and DS games so far.");
 
+        return Damage(detected, bytes) is { } damage ? (null, damage) : (detected, null);
+    }
+
+    /// <summary>
+    /// What's wrong with a save of a game rhome works with, already detected from <paramref name="bytes"/>, as the end of
+    /// a sentence that starts with the save's name; null when it's sound. These are <see cref="Check"/>'s checks after
+    /// detection, so a caller that has just detected the save doesn't parse it twice (My saves, issue #145).
+    /// </summary>
+    /// <remarks>
+    /// The no-op write may recompute checksums in <paramref name="detected"/>'s own copy of the save, so it may no
+    /// longer match <paramref name="bytes"/> afterwards: read what's needed from it first. The file itself is never touched.
+    /// </remarks>
+    public static string? Damage(DetectedSave detected, ReadOnlySpan<byte> bytes)
+    {
         if (ExpectedSize(detected.Save) is { } size && bytes.Length != size)
-            return (null, $"is {Bytes(bytes.Length)}, but a {(size == GbaSaveSize ? "GBA" : "DS")} Pokémon save is {Bytes(size)}: " +
-                          "it may be cut short, or have something added to the end. rhome only writes saves of exactly the game's own size.");
+            return $"is {Bytes(bytes.Length)}, but a {(size == GbaSaveSize ? "GBA" : "DS")} Pokémon save is {Bytes(size)}: " +
+                   "it may be cut short, or have something added to the end. rhome only writes saves of exactly the game's own size.";
 
         if (!detected.Save.ChecksumsValid)
-            return (null, "fails its own checksums, so it may be damaged, and the game may not load it.");
+            return "fails its own checksums, so it may be damaged, and the game may not load it.";
 
         // A no-op write must give the same bytes back (PLAN.md §6 item 2), or a real one would change more than intended.
         if (!detected.Save.Write().Span.SequenceEqual(bytes))
-            return (null, "doesn't come back byte for byte when it's written unchanged, so rhome can't write to it without changing something it shouldn't.");
+            return "doesn't come back byte for byte when it's written unchanged, so rhome can't write to it without changing something it shouldn't.";
 
-        return (detected, null);
+        return null;
     }
 
     /// <summary>The size of a Tier 1 game's save file, or null for a save rhome doesn't work with.</summary>

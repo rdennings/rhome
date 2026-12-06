@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using PKHeX.Core;
 using Rhome.Core;
 
@@ -183,6 +184,123 @@ public sealed class MySavesTests : IDisposable
         var ex = Assert.Throws<InvalidOperationException>(() => saves.Open(game));
 
         Assert.Contains("isn't a save", ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The fixture with one byte of a real edit (its money) and not the checksum that goes with it: still a save, so
+    /// it's listed, but a damaged one. Made in memory, never stored.
+    /// </summary>
+    static byte[] Damaged(string name)
+    {
+        var original = Fixture(name);
+        var save = SaveDetector.Detect(original)!.Save;
+        save.Money += 1;
+        var edited = save.Write().ToArray();
+        var offset = Enumerable.Range(0, original.Length)
+            .First(i => original[i] != edited[i] && Changed(original, i, edited[i]) is { } b && SaveDetector.Detect(b) is not null &&
+                        SaveIntegrity.Check(b).Problem is { } p && p.StartsWith("fails its own checksums", StringComparison.Ordinal));
+        return Changed(original, offset, edited[offset]);
+
+        static byte[] Changed(byte[] bytes, int offset, byte value)
+        {
+            var copy = bytes.ToArray();
+            copy[offset] = value;
+            return copy;
+        }
+    }
+
+    [Fact]
+    public async Task A_damaged_save_is_marked_in_the_list_and_doesnt_open()
+    {
+        var damaged = Damaged("platinum-us");
+        var path = Put("melonds", "Platinum.sav", damaged, Day);
+        Put("melonds", "White.sav", Fixture("white"), Day);
+        var saves = new MySaves(await SetUp((MelonDS, "app", "melonds")), platform.Storage);
+
+        saves.Scan(DateTimeOffset.Now);
+
+        Assert.Equal([GameVersion.Pt, GameVersion.W], saves.Games.Select(g => g.Save.Game));
+        var (platinum, white) = (saves.Games[0], saves.Games[1]);
+        Assert.Null(SaveText.Damaged(white));
+        Assert.Equal("⚠ This save fails its own checksums, so it may be damaged, and the game may not load it. " +
+                     "rhome won't open it to move Pokémon in or out.", SaveText.Damaged(platinum));
+        Assert.NotNull(Restart().Games[0].Damage); // stored, so the next launch shows it without reading the save
+
+        var ex = Assert.Throws<InvalidOperationException>(() => saves.Open(platinum));
+
+        Assert.Equal($"{SaveText.Title(platinum)} fails its own checksums, so it may be damaged, and the game may not load it. " +
+                     "rhome won't move Pokémon in or out of it.", ex.Message);
+        Assert.Equal(damaged, File.ReadAllBytes(path)); // read-only: never written
+        Assert.Equal(Day, File.GetLastWriteTimeUtc(path));
+        Assert.Equal(Fixture("white"), saves.Open(white).Bytes); // the others still open
+    }
+
+    [Fact]
+    public async Task A_damaged_save_the_game_wrote_again_isnt_marked_any_more_and_opens()
+    {
+        Put("melonds", "Platinum.sav", Damaged("platinum-us"), Day);
+        var saves = new MySaves(await SetUp((MelonDS, "app", "melonds")), platform.Storage);
+        saves.Scan(DateTimeOffset.Now);
+        var marked = Assert.Single(saves.Games);
+        Assert.NotNull(marked.Damage);
+        Put("melonds", "Platinum.sav", Fixture("platinum-us"), Day.AddHours(1)); // played and saved since
+
+        // Tapping the row drawn before the check: opening checks it again first.
+        var opened = saves.Open(marked);
+
+        Assert.True(opened.ReadAgain);
+        Assert.Null(opened.Game.Damage);
+        Assert.Null(Assert.Single(saves.Games).Damage);
+        Assert.Equal(SaveChange.Same, Assert.Single(Restart().Check().Files).Change); // stored as sound
+        Assert.Null(Assert.Single(Restart().Games).Damage);
+    }
+
+    [Fact]
+    public async Task The_launch_check_marks_a_save_that_went_bad_and_unmarks_it_when_its_sound_again()
+    {
+        Put("melonds", "Platinum.sav", Fixture("platinum-us"), Day);
+        new MySaves(await SetUp((MelonDS, "app", "melonds")), platform.Storage).Scan(DateTimeOffset.Now);
+
+        Put("melonds", "Platinum.sav", Damaged("platinum-us"), Day.AddHours(1));
+        var bad = Restart();
+        Assert.Equal(SaveChange.Changed, Assert.Single(bad.Check().Files).Change);
+        Assert.NotNull(Assert.Single(bad.Games).Damage);
+        Assert.NotNull(Assert.Single(Restart().Games).Damage);
+
+        Put("melonds", "Platinum.sav", Fixture("platinum-us"), Day.AddHours(2));
+        var good = Restart();
+        Assert.Equal(SaveChange.Changed, Assert.Single(good.Check().Files).Change);
+        Assert.Null(Assert.Single(good.Games).Damage);
+        Assert.Null(Assert.Single(Restart().Games).Damage);
+    }
+
+    [Fact]
+    public async Task A_saves_file_from_before_damage_was_checked_still_loads_and_each_save_is_checked_once()
+    {
+        Put("melonds", "Platinum.sav", Damaged("platinum-us"), Day);
+        Put("melonds", "White.sav", Fixture("white"), Day);
+        new MySaves(await SetUp((MelonDS, "app", "melonds")), platform.Storage).Scan(new DateTimeOffset(Day));
+        // saves.json as rhome wrote it before issue #145: no "damage" or "checked" on its saves.
+        var json = JsonNode.Parse(File.ReadAllText(platform.Storage.SavesFile.Path))!;
+        foreach (var save in json["files"]!.AsArray().Select(f => f!["save"]!.AsObject()))
+        {
+            Assert.True(save.Remove("damage"));
+            Assert.True(save.Remove("checked"));
+        }
+        File.WriteAllText(platform.Storage.SavesFile.Path, json.ToJsonString());
+
+        var old = Restart();
+        Assert.Null(old.LoadProblem);
+        Assert.Equal(new DateTimeOffset(Day), old.ScannedAt);
+        Assert.All(old.Games, g => Assert.Null(g.Damage)); // not known yet
+
+        var result = old.Check();
+
+        Assert.All(result.Files, f => Assert.Equal(SaveChange.CheckedForDamage, f.Change));
+        Assert.Equal([true, false], old.Games.Select(g => g.Damage is not null));
+        var again = Restart();
+        Assert.All(again.Check().Files, f => Assert.Equal(SaveChange.Same, f.Change)); // once only
+        Assert.Equal([true, false], again.Games.Select(g => g.Damage is not null));
     }
 
     [Fact]

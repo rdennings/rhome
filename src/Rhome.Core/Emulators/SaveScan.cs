@@ -16,10 +16,34 @@ public sealed record ScanFolder(KnownEmulator? Emulator, EmulatorFolder? Folder,
 }
 
 /// <summary>What a save says about itself, for the saves list (PLAN.md §2: game, trainer, play time).</summary>
-public sealed record SaveSummary(GameVersion Game, byte Generation, string Trainer, bool IsSupported, int Hours, int Minutes)
+/// <param name="Damage">Why rhome won't write to the save (<see cref="SaveIntegrity.Damage"/>: cut short, failing its
+/// checksums…), as the end of a sentence that starts with its name; null when it's sound, of a game rhome doesn't work
+/// with yet, or not checked.</param>
+/// <param name="Checked">Whether it was checked for damage when it was read. False for a save known from a list
+/// stored before rhome did that (issue #145): the launch check then reads it once more to check it.</param>
+public sealed record SaveSummary(
+    GameVersion Game,
+    byte Generation,
+    string Trainer,
+    bool IsSupported,
+    int Hours,
+    int Minutes,
+    string? Damage = null,
+    bool Checked = false)
 {
-    public static SaveSummary Of(DetectedSave save) =>
-        new(save.Game, save.Generation, save.Trainer, save.IsSupported, save.Save.PlayedHours, save.Save.PlayedMinutes);
+    /// <summary>
+    /// What <paramref name="save"/>, detected from <paramref name="bytes"/>, says about itself, and whether it's
+    /// damaged. Checking costs a no-op write of the save on top of detecting it.
+    /// </summary>
+    public static SaveSummary Of(DetectedSave save, ReadOnlySpan<byte> bytes)
+    {
+        var summary = new SaveSummary(save.Game, save.Generation, save.Trainer, save.IsSupported, save.Save.PlayedHours, save.Save.PlayedMinutes);
+        // A save of a game rhome doesn't work with yet says so already (SaveText); it isn't damaged for that.
+        return summary with { Damage = save.IsSupported ? SaveIntegrity.Damage(save, bytes) : null, Checked = true };
+    }
+
+    [JsonIgnore]
+    public bool IsDamaged => Damage is not null;
 
     /// <summary>Play time as the games show it, e.g. "15:22".</summary>
     [JsonIgnore]
@@ -47,6 +71,12 @@ public sealed record FoundGame(IReadOnlyList<ScannedFile> Copies, ScannedFile Lo
 
     /// <summary>The copy the emulator loads isn't a Pokémon save (it's empty, say), but another copy is.</summary>
     public bool LoadedCopyIsNotASave => Loaded.Save is null;
+
+    /// <summary>
+    /// Why the copy the emulator loads is damaged (<see cref="SaveSummary.Damage"/>), or null when it isn't: rhome
+    /// doesn't open such a save for transfers (issue #145).
+    /// </summary>
+    public string? Damage => Loaded.Save?.Damage;
 }
 
 /// <summary>How scanning one folder went.</summary>
@@ -71,8 +101,9 @@ public sealed record ScanResult(IReadOnlyList<FolderReport> Folders, IReadOnlyLi
 
 /// <summary>
 /// The full scan of the folders rhome has access to (PLAN.md §2 "First scan" and "Scan now"): lists each folder, reads
-/// the files that can be saves, identifies each game from the save itself (save-first), and groups copies of one game.
-/// Listing and reading go through <see cref="ISaveFolder"/>, so this runs the same on every platform.
+/// the files that can be saves, identifies each game from the save itself (save-first), checks each save for damage
+/// (<see cref="SaveIntegrity.Damage"/>), and groups copies of one game. Listing and reading go through
+/// <see cref="ISaveFolder"/>, so this runs the same on every platform.
 /// </summary>
 public static class SaveScan
 {
@@ -141,7 +172,10 @@ public static class SaveScan
         return save;
     }
 
-    /// <summary>What the file is, or why it couldn't be read. A file that isn't a Pokémon save is no problem.</summary>
+    /// <summary>
+    /// What the file is, checked for damage, or why it couldn't be read. A file that isn't a Pokémon save is no problem.
+    /// Never writes to the file.
+    /// </summary>
     internal static (SaveSummary? Save, string? Problem) TryRead(ScanFolder folder, FolderEntry entry)
     {
         // Only files the size of a save are read, so a stray big file in a ROM folder isn't loaded.
@@ -149,7 +183,8 @@ public static class SaveScan
             return (null, null);
         try
         {
-            return (SaveDetector.Detect(folder.Access.Open(entry.Id).Read()) is { } detected ? SaveSummary.Of(detected) : null, null);
+            var bytes = folder.Access.Open(entry.Id).Read();
+            return (SaveDetector.Detect(bytes) is { } detected ? SaveSummary.Of(detected, bytes) : null, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

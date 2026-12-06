@@ -138,6 +138,41 @@ public sealed class SaveScanTests
 
         Assert.Equal([GameVersion.E, GameVersion.Pt, GameVersion.W], result.Games.Select(g => g.Save.Game));
     }
+
+    [Fact]
+    public void A_damaged_save_is_listed_and_marked_with_the_reason()
+    {
+        // Issue #145: listed, so it's not a mystery, but marked, with the same reason a refusal to open it gives.
+        var damaged = Fixtures.FailingChecksums("platinum-us");
+        var padded = Fixtures.Bytes("emerald").Concat(new byte[0x10]).ToArray(); // PKHeX reads it; rhome won't write it
+        var saves = new MemoryFolder("app")
+            .Add("Platinum.sav", damaged.ToArray())
+            .Add("White.sav", Fixtures.Bytes("white"));
+        var srm = new MemoryFolder("saves").Add("Emerald.srm", padded);
+
+        var result = SaveScan.Run([Folder(MelonDS, "app", saves), Folder(RetroArch, "saves", srm)]);
+
+        Assert.Equal([GameVersion.E, GameVersion.Pt, GameVersion.W], result.Games.Select(g => g.Save.Game));
+        Assert.Equal(SaveIntegrity.Check(padded).Problem, result.Games[0].Damage);
+        Assert.Equal(SaveIntegrity.Check(damaged).Problem, result.Games[1].Damage);
+        Assert.StartsWith("fails its own checksums", result.Games[1].Damage, StringComparison.Ordinal);
+        Assert.Null(result.Games[2].Damage);
+        Assert.All(result.Games, g => Assert.True(g.Save.Checked));
+        Assert.Empty(result.Problems); // damage isn't a read problem
+        Assert.Equal(damaged, saves.Read("Platinum.sav")); // read, never changed
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangesetTests.AllFixtures), MemberType = typeof(ChangesetTests))]
+    public void Every_fixture_is_listed_as_sound(string fixture)
+    {
+        var saves = new MemoryFolder("saves").Add("save.srm", Fixtures.Bytes(fixture));
+
+        var game = Assert.Single(SaveScan.Run([new ScanFolder(null, null, saves)]).Games);
+
+        Assert.Null(game.Damage);
+        Assert.True(game.Save.Checked);
+    }
 }
 
 /// <summary>A folder of saves in memory. File IDs are their relative paths.</summary>
@@ -201,4 +236,7 @@ sealed class MemoryFolder(string name) : ISaveFolder
             throw e;
         return new MemorySave(files[id].Bytes);
     }
+
+    /// <summary>A file's bytes as they are now, without counting as an open.</summary>
+    public byte[] Read(string id) => files[id].Bytes;
 }
