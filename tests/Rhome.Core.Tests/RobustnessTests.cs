@@ -17,8 +17,6 @@ public class RobustnessTests
     public static TheoryData<string> AllFixtures() => ChangesetTests.AllFixtures();
 
     /// <summary>A seed that's the same on every run (string hash codes aren't), so a failure can be repeated.</summary>
-    static int Seed(string text) => text.Aggregate(17, (hash, c) => hash * 31 + c);
-
     /// <summary>
     /// Asserts that rhome refuses to write <paramref name="bytes"/> as <paramref name="fixture"/>'s save, and touches
     /// nothing: no save write, no backup, the bank file as it was.
@@ -89,7 +87,7 @@ public class RobustnessTests
     public void Padded_saves_are_refused_and_never_written(string fixture)
     {
         var original = Fixtures.Bytes(fixture);
-        var random = new Random(Seed(fixture));
+        var random = new Random(StableSeed.Of(fixture));
 
         foreach (var extra in new[] { 1, 0x10, 0x30, 122, 0x1000, original.Length })
         foreach (var fill in new Func<int, byte>[] { _ => 0, _ => 0xFF, _ => (byte)random.Next(256) })
@@ -148,7 +146,7 @@ public class RobustnessTests
         // writing the save must leave the flip exactly as it was and change nothing else differently, so rhome
         // never hides damage under a new checksum.
         var original = Fixtures.Bytes(fixture);
-        var random = new Random(Seed(fixture));
+        var random = new Random(StableSeed.Of(fixture));
         var editedOriginal = Edit(original);
         var (refused, accepted) = (0, 0);
 
@@ -345,7 +343,7 @@ public class RobustnessTests
         // value the file can't check (a nickname, a number, a date): then the file still holds a valid bank. Flips in
         // a Pokémon's data are caught by its checksum (test above). A whole-file checksum is an open question.
         var json = SampleBankJson();
-        var random = new Random(Seed("bank"));
+        var random = new Random(StableSeed.Of("bank"));
         var refused = 0;
 
         for (var round = 0; round < 1000; round++)

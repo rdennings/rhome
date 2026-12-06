@@ -129,8 +129,8 @@ public class Gen4To3Tests
         var save = (SAV3)Fixtures.Load("emerald");
         var pk3 = Converted(PlatinumKirlia());
 
-        save.SetBoxSlotAtIndex(pk3, 1);
-        save.SetPartySlotAtIndex(pk3, 1);
+        save.SetBoxSlotAtIndex(pk3, 1, EntityImportSettings.None);
+        save.SetPartySlotAtIndex(pk3, 1, EntityImportSettings.None);
         var reread = SaveDetector.Detect(save.Write().ToArray())!.Save;
 
         Assert.True(reread.ChecksumsValid, reread.ChecksumInfo);
