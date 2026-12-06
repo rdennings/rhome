@@ -262,6 +262,9 @@ sealed class FakePlatform(string storage) : IAppPlatform
         return Task.FromResult(NextRead);
     }
 
+    /// <summary>The installed version, as the platform reports it; null to use the assembly's.</summary>
+    public string? Version { get; set; }
+
     /// <summary>A picked file, as a folder holding just that file.</summary>
     sealed class OneFile(string path) : ISaveFolder
     {

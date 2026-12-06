@@ -1,18 +1,20 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Rhome.App.Sprites;
+using Rhome.FileSystem;
 
 namespace Rhome.App.Views;
 
 /// <summary>
-/// About rhome, over My saves: what it is, its licence, and where the sprites come from (issue #48). "Download sprites
-/// for my games" fills the sprite cache in one go, so rhome shows every Pokémon offline. Until there's a settings screen
-/// (issue #54), it also holds bank export and import (issue #53).
+/// Settings, over My saves (issue #54): how many backups to keep, setup again, bank export and import (issue #53), and
+/// About: the version, the licence, the repo, the disclaimer again, and where the sprites come from (issue #48).
+/// "Download sprites for my games" fills the sprite cache in one go, so rhome shows every Pokémon offline.
 /// </summary>
-public sealed class AboutSheet : Border
+public sealed class SettingsSheet : Border
 {
     /// <summary>The Gen 3–5 games rhome supports hold species up to Genesect.</summary>
     const int MyGamesMaxSpecies = 649;
@@ -33,14 +35,44 @@ public sealed class AboutSheet : Border
     ImportCheck? waiting;
     bool bankBusy;
 
-    public AboutSheet()
+    readonly Settings? settings;
+    readonly Button setUpAgain = new() { Content = "Set up again" };
+    readonly TextBlock version = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.85, IsVisible = false };
+    readonly TextBlock linkState = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.85, IsVisible = false };
+    readonly StackPanel disclaimer = new() { Spacing = 8, IsVisible = false };
+    readonly Button showDisclaimer = new() { Content = "Show the disclaimer" };
+    readonly List<Action> refresh = [];
+
+    /// <summary>Raised when the user taps Set up again; the sheet has closed.</summary>
+    public event Action? SetUpAgain;
+
+    /// <summary>Whether Set up again can be tapped (not while My saves is scanning).</summary>
+    public bool CanSetUpAgain
     {
+        get => setUpAgain.IsEnabled;
+        set => setUpAgain.IsEnabled = value;
+    }
+
+    public SettingsSheet(Settings? settings = null)
+    {
+        this.settings = settings;
         IsVisible = false;
         Background = Palette.Scrim;
 
         var close = new Button { Content = "Close", VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 0, 0, 0) };
         close.Click += (_, _) => Hide();
         DockPanel.SetDock(close, Dock.Right);
+        setUpAgain.Click += (_, _) =>
+        {
+            Hide();
+            SetUpAgain?.Invoke();
+        };
+        var repo = new Button { Content = "Open " + Settings.RepoUrl["https://".Length..], Margin = new Thickness(0, 0, 8, 0) };
+        repo.Click += (_, _) => OpenRepo();
+        showDisclaimer.Click += (_, _) => ShowDisclaimer(!disclaimer.IsVisible);
+        foreach (var paragraph in Disclaimer.Paragraphs)
+            disclaimer.Children.Add(Paragraph(paragraph));
+
         download.Click += async (_, _) => await DownloadAsync();
         export.Click += async (_, _) => await ExportAsync();
         import.Click += async (_, _) => await PickImportAsync();
@@ -52,7 +84,7 @@ public sealed class AboutSheet : Border
         };
         confirm.Children.Add(question);
         confirm.Children.Add(new WrapPanel { Children = { replace, keep } });
-        bankSection.Children.Add(new TextBlock { Text = "Your bank", FontSize = 16, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
+        bankSection.Children.Add(Heading("Your bank"));
         bankSection.Children.Add(Paragraph("Export saves the whole bank as one plain JSON file wherever you pick, to keep a copy " +
                                            "or to move it to another device. Import replaces this bank with an exported file, " +
                                            "after asking; the bank it replaces is kept as a snapshot first."));
@@ -60,24 +92,37 @@ public sealed class AboutSheet : Border
         bankSection.Children.Add(bankState);
         bankSection.Children.Add(confirm);
 
-        var body = new StackPanel
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(new DockPanel { Children = { close, new TextBlock { Text = "Settings", FontSize = 22, FontWeight = FontWeight.SemiBold } } });
+        if (settings is not null)
         {
-            Spacing = 10,
-            Children =
-            {
-                new DockPanel { Children = { close, new TextBlock { Text = "About rhome", FontSize = 22, FontWeight = FontWeight.SemiBold } } },
-                Paragraph("A Pokémon bank for emulator players: move Pokémon between your games and a collection that keeps everything they have."),
-                Paragraph("Free software under the GNU GPL v3. Source code and issues: github.com/rdennings/rhome. " +
-                          "Save and Pokémon formats are handled by PKHeX.Core (github.com/kwsch/PKHeX)."),
-                bankSection,
-                new TextBlock { Text = "Sprites", FontSize = 16, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) },
-                Paragraph("Pokémon sprites come from PokeAPI/sprites (github.com/PokeAPI/sprites), thanks to everyone who collected them. " +
-                          "rhome doesn't include them: each one is loaded the first time it's shown, then kept on this device. " +
-                          "The images are © The Pokémon Company, Nintendo and Game Freak."),
-                spriteState,
-                new WrapPanel { Children = { download } },
-            },
-        };
+            body.Children.Add(Heading("Backups"));
+            body.Children.Add(Paragraph("Before rhome writes a save it keeps a copy of it, and before each change to the bank " +
+                                        "it keeps a snapshot of the bank. Older copies are deleted as new ones are made. " +
+                                        "Lowering a number deletes nothing now: the extra copies go the next time that save, " +
+                                        "or the bank, is backed up."));
+            body.Children.Add(Stepper("Backups of each save", () => settings.Current.SaveBackups, settings.SetSaveBackups));
+            body.Children.Add(Stepper("Snapshots of the bank", () => settings.Current.BankSnapshots, settings.SetBankSnapshots));
+        }
+        body.Children.Add(Heading("Setup"));
+        body.Children.Add(Paragraph("Run first-run setup again, for example after installing another emulator or to pick a " +
+                                    "folder again. The folders already set up stay."));
+        body.Children.Add(new WrapPanel { Children = { setUpAgain } });
+        body.Children.Add(bankSection);
+        body.Children.Add(Heading("About rhome"));
+        body.Children.Add(version);
+        body.Children.Add(Paragraph("A Pokémon bank for emulator players: move Pokémon between your games and a collection that keeps everything they have."));
+        body.Children.Add(Paragraph("Free software under the GNU GPL v3. Source code and issues: github.com/rdennings/rhome. " +
+                                    "Save and Pokémon formats are handled by PKHeX.Core (github.com/kwsch/PKHeX)."));
+        body.Children.Add(new WrapPanel { Children = { repo, showDisclaimer } });
+        body.Children.Add(linkState);
+        body.Children.Add(disclaimer);
+        body.Children.Add(Heading("Sprites"));
+        body.Children.Add(Paragraph("Pokémon sprites come from PokeAPI/sprites (github.com/PokeAPI/sprites), thanks to everyone who collected them. " +
+                                    "rhome doesn't include them: each one is loaded the first time it's shown, then kept on this device. " +
+                                    "The images are © The Pokémon Company, Nintendo and Game Freak."));
+        body.Children.Add(spriteState);
+        body.Children.Add(new WrapPanel { Children = { download } });
 
         var card = new Border
         {
@@ -106,6 +151,15 @@ public sealed class AboutSheet : Border
     {
         if (!bankBusy)
             BankState(null);
+        if (settings is not null)
+        {
+            version.Text = $"Version {settings.Version}";
+            version.IsVisible = true;
+        }
+        linkState.IsVisible = false;
+        ShowDisclaimer(false);
+        foreach (var update in refresh)
+            update();
         IsVisible = true;
         if (!busy)
             _ = CountAsync();
@@ -225,6 +279,58 @@ public sealed class AboutSheet : Border
             export.IsEnabled = import.IsEnabled = true;
         }
     }
+
+    /// <summary>A count with − and + beside it (issue #54); each tap is saved at once and logged.</summary>
+    Control Stepper(string label, Func<int> get, Func<int, string> set)
+    {
+        var value = new TextBlock
+        {
+            MinWidth = 40,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            FontWeight = FontWeight.SemiBold,
+        };
+        var less = new Button { Content = "−", Classes = { "icon" } };
+        var more = new Button { Content = "+", Classes = { "icon" } };
+        void Update()
+        {
+            var n = get();
+            value.Text = n.ToString(CultureInfo.CurrentCulture);
+            less.IsEnabled = n > AppSettings.MinBackups;
+            more.IsEnabled = n < AppSettings.MaxBackups;
+        }
+        void Step(int by)
+        {
+            AppLog.Write(set(get() + by));
+            Update();
+        }
+        less.Click += (_, _) => Step(-1);
+        more.Click += (_, _) => Step(+1);
+        refresh.Add(Update);
+        Update();
+
+        var text = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { less, value, more } };
+        DockPanel.SetDock(buttons, Dock.Right);
+        return new DockPanel { MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left, Children = { buttons, text } };
+    }
+
+    void ShowDisclaimer(bool show)
+    {
+        disclaimer.IsVisible = show;
+        showDisclaimer.Content = show ? "Hide the disclaimer" : "Show the disclaimer";
+    }
+
+    void OpenRepo()
+    {
+        var opened = Host.Platform?.OpenWebPage(new Uri(Settings.RepoUrl)) ?? false;
+        AppLog.Write(opened ? $"opened {Settings.RepoUrl}" : $"couldn't open {Settings.RepoUrl}: no browser");
+        linkState.Text = opened ? null : $"There's no browser to open it with. The address is {Settings.RepoUrl}";
+        linkState.IsVisible = !opened;
+    }
+
+    static TextBlock Heading(string text) =>
+        new() { Text = text, FontSize = 16, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
 
     static TextBlock Paragraph(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
 }

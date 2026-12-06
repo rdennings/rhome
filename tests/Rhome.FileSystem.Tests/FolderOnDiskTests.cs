@@ -85,7 +85,8 @@ public sealed class FolderOnDiskTests : IDisposable
     [Fact]
     public void App_storage_keeps_the_bank_and_backups_under_its_root()
     {
-        var storage = new AppStorage(Path.Combine(root, "files"), keepBackups: 2);
+        var storage = new AppStorage(Path.Combine(root, "files"));
+        storage.SaveSettings(new AppSettings(SaveBackups: 2, BankSnapshots: 3));
         var when = new DateTimeOffset(2026, 11, 9, 12, 0, 0, TimeSpan.Zero);
 
         storage.Bank.Save(new Bank());
@@ -97,5 +98,6 @@ public sealed class FolderOnDiskTests : IDisposable
         Assert.Single(storage.Backups.BankBackups());
         Assert.StartsWith(Path.Combine(root, "files", "backups"), storage.Backups.BankBackups()[0], StringComparison.Ordinal);
         Assert.Equal(2, storage.Backups.Keep);
+        Assert.Equal(3, storage.Backups.KeepForBank);
     }
 }

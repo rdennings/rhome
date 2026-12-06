@@ -52,7 +52,7 @@ public static class SaveText
     /// <summary>Folders that couldn't be reached; what was known about their saves stays.</summary>
     public static string CantReach(IEnumerable<string> folders) =>
         $"Can't reach {string.Join(", ", folders)} right now, so its saves show as they were. " +
-        "Is the SD card in? Tap Set up again to pick it again.";
+        "Is the SD card in? Tap Settings, then Set up again to pick it again.";
 
     static string Size(long bytes) => bytes switch
     {

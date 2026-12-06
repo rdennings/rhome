@@ -40,6 +40,47 @@ sealed class AndroidPlatform(MainActivity activity) : IAppPlatform
     /// </summary>
     public AppStorage Storage { get; } = new((activity.GetExternalFilesDir(null) ?? activity.FilesDir!).AbsolutePath);
 
+    /// <summary>
+    /// The package's version name: ApplicationDisplayVersion in Rhome.Android.csproj, which a release sets from its tag.
+    /// </summary>
+    public string? Version
+    {
+        get
+        {
+            var packages = activity.PackageManager!;
+            try
+            {
+                var info = OperatingSystem.IsAndroidVersionAtLeast(33)
+                    ? packages.GetPackageInfo(activity.PackageName!, PackageManager.PackageInfoFlags.Of(0L))
+#pragma warning disable CA1422 // the only way before Android 13
+                    : packages.GetPackageInfo(activity.PackageName!, 0);
+#pragma warning restore CA1422
+                return info?.VersionName;
+            }
+            catch (PackageManager.NameNotFoundException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Opens the page with whichever app handles web links (ACTION_VIEW). Starting it needs no &lt;queries&gt; entry;
+    /// when no app can, Android says so with ActivityNotFoundException.
+    /// </summary>
+    public bool OpenWebPage(System.Uri page)
+    {
+        try
+        {
+            activity.StartActivity(new Intent(Intent.ActionView, Uri.Parse(page.AbsoluteUri)));
+            return true;
+        }
+        catch (ActivityNotFoundException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Whether the app is installed. Only works for packages listed under &lt;queries&gt; in the manifest.</summary>
     public bool IsInstalled(EmulatorApp app)
     {

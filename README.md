@@ -58,13 +58,13 @@ Install the new release's APK **over** the old one, the same way (`adb install -
 
 ### First-run setup
 
-rhome works on the saves your emulators already use, where they already are. The first launch walks you through three steps, once:
+rhome works on the saves your emulators already use, where they already are. The first launch shows the warning above once (tap **I understand**; it's under **Settings** if you want to read it again), then walks you through three steps, once:
 
 1. **Find emulators:** checks which emulators rhome knows (melonDS and RetroArch for now) are installed.
 2. **Give access:** for each emulator folder, tap **Give access**. The system folder picker opens in the right place; tap **Use this folder**, then **Allow**. For melonDS this includes your ROM folder, because melonDS saves next to the ROMs. Using an emulator rhome doesn't know? **Pick a save file** by hand instead.
 3. **First scan:** rhome looks through those folders and works out each game from the save itself. Tap **Done** and your games are in **My saves**.
 
-After that, each launch only checks the saves it already knows. Tap **Scan now** after you start a new game, and **Set up again** after installing another emulator.
+After that, each launch only checks the saves it already knows. Tap **Scan now** after you start a new game, and **Settings → Set up again** after installing another emulator.
 
 ### Your data
 
@@ -73,12 +73,13 @@ Everything rhome keeps is in `Android/data/io.github.rdennings.rhome/files/` on 
 | | |
 |---|---|
 | `bank.json` | your bank: plain JSON, every Pokémon with every format it has lived in |
-| `backups/saves/` | each game save as it was before rhome wrote it (the last 10 per save) |
-| `backups/bank/` | the bank as it was before each change (the last 10) |
+| `backups/saves/` | each game save as it was before rhome wrote it (the last 10 per save, or what you set in **Settings**) |
+| `backups/bank/` | the bank as it was before each change (the last 10, or what you set in **Settings**) |
 | `setup.json`, `saves.json` | the folders from setup and the saves found; safe to lose after a reinstall |
+| `settings.json` | how many backups to keep, and that you've read the disclaimer |
 | `sprites/` | sprites downloaded from PokeAPI; rhome fetches them again if they're gone |
 
-**Export your bank** from **About → Export bank** in My saves: the system picker saves it as one plain JSON file (the same format as `bank.json`) anywhere you like, a cloud drive included. **Import bank** reads one back. It checks the file first, asks before replacing your bank, and keeps the old one in `backups/bank/`. Export before switching devices or reinstalling.
+**Export your bank** from **Settings → Export bank** in My saves: the system picker saves it as one plain JSON file (the same format as `bank.json`) anywhere you like, a cloud drive included. **Import bank** reads one back. It checks the file first, asks before replacing your bank, and keeps the old one in `backups/bank/`. Export before switching devices or reinstalling.
 
 Android 11 and later hide `Android/data/` from most file managers. To copy everything, backups included, to a computer: `adb pull /sdcard/Android/data/io.github.rdennings.rhome/files rhome-backup`.
 
@@ -140,7 +141,7 @@ rhome is a fan project. It is **not affiliated with, endorsed by, or sponsored b
 
 rhome does **not** include or distribute ROMs, BIOS files, or game assets, and never uploads your ROMs. Use it with games you own.
 
-Pokémon sprites aren't in this repo or the app either. rhome loads them the first time it shows them, from a pinned commit of [PokeAPI/sprites](https://github.com/PokeAPI/sprites) through jsDelivr, and keeps them on your device. **Download sprites for my games** under About fetches them all at once for offline use. The images are © The Pokémon Company, Nintendo and Game Freak. Thanks to the PokeAPI contributors who collected them. `src/Rhome.App/Sprites/sprites.json` says which file shows each Pokémon; it holds numbers and file names only, and `tools/Rhome.SpriteTable` writes it (its header says how to bump the commit).
+Pokémon sprites aren't in this repo or the app either. rhome loads them the first time it shows them, from a pinned commit of [PokeAPI/sprites](https://github.com/PokeAPI/sprites) through jsDelivr, and keeps them on your device. **Download sprites for my games** under Settings fetches them all at once for offline use. The images are © The Pokémon Company, Nintendo and Game Freak. Thanks to the PokeAPI contributors who collected them. `src/Rhome.App/Sprites/sprites.json` says which file shows each Pokémon; it holds numbers and file names only, and `tools/Rhome.SpriteTable` writes it (its header says how to bump the commit).
 
 Writing data into a save always carries risk. rhome is built for emulators; importing data into games on official hardware is not recommended, and the authors are not responsible for lost or corrupted saves or any action taken against your account.
 

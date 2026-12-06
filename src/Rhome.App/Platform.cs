@@ -58,6 +58,16 @@ public interface IAppPlatform
 
     /// <summary>The device's second screen (the Thor's bottom screen, issue #49), or null when the platform has none.</summary>
     ISecondScreen? SecondScreen => null;
+
+    /// <summary>
+    /// The installed app's version as the platform knows it (on Android the package's version name, which a release
+    /// takes from its tag), or null to use the assembly's.
+    /// </summary>
+    string? Version => null;
+
+    /// <summary>Opens a web page in the device's browser (issue #54: the repo link in About).</summary>
+    /// <returns>False when there's no app to open it with.</returns>
+    bool OpenWebPage(Uri page) => false;
 }
 
 /// <summary>
