@@ -4,7 +4,7 @@
 
 **A Pokémon bank for emulator and ROM-hack players.** Keep the Pokémon from every game you play in one personal collection, then bring the ones you want into your next adventure.
 
-> **Status: planning / early development.** There's no app to download yet. The plan is in [docs/PLAN.md](docs/PLAN.md), and work is starting on milestone M0 (foundations). "rhome" is a working name; the planning docs still call it romHome.
+> **Status: early development.** Test builds for Android are on [Releases](https://github.com/rdennings/rhome/releases) (pre-releases), and work is on milestone M3, the last one before the MVP. Expect rough edges, and keep backups of saves you care about. The plan is in [docs/PLAN.md](docs/PLAN.md). "rhome" is a working name; the planning docs still call it romHome.
 
 ## What it does (planned)
 
@@ -37,6 +37,49 @@ Windows and Mac follow the Linux release. Details and reasoning in [docs/PLAN.md
 
 The [`prototypes/`](prototypes/) folder holds the Python scripts that proved save reading and transfers work, including in-game tests on real emulators. They're reference material, not the app.
 
+## Install
+
+rhome runs on Android 7 or later. It's built and tested on the Ayn Thor with the melonDS and RetroArch emulators; other devices and emulators may work but haven't been checked.
+
+**Before you start:** rhome writes Pokémon into your game saves. It backs every save up before it writes, but writing a save always carries some risk. Think before moving Pokémon into a save you'd hate to lose, and don't import data into games on official hardware. The authors aren't responsible for lost or corrupted saves (see [Legal](#legal)).
+
+### From Releases (recommended)
+
+1. Open the latest [release](https://github.com/rdennings/rhome/releases) and download `rhome-X.Y.Z.apk` from its **Assets**.
+2. Install it, either:
+   - **on the device:** open the APK from your browser's downloads or a file manager. Android asks you to allow installs from that app the first time; allow it for that app only. It may also warn that the app is from an unknown or unverified developer, because rhome isn't on the Play Store.
+   - **from a computer** with [adb](https://developer.android.com/tools/adb) and USB debugging on: `adb install -r rhome-X.Y.Z.apk`. This also works when the device won't install the APK itself (on the Thor it did while Android's "apps from unverified developers" setting was off).
+
+### Updating
+
+Install the new release's APK **over** the old one, the same way (`adb install -r` keeps the app's data). Every release is signed with the same key, so this keeps your bank.
+
+**Never uninstall rhome to update it.** Uninstalling deletes the app's storage, and with it your bank and rhome's backups. If Android ever says it can't install over the existing app, stop and back up your data first (see [Your data](#your-data)).
+
+### First-run setup
+
+rhome works on the saves your emulators already use, where they already are. The first launch walks you through three steps, once:
+
+1. **Find emulators:** checks which emulators rhome knows (melonDS and RetroArch for now) are installed.
+2. **Give access:** for each emulator folder, tap **Give access**. The system folder picker opens in the right place; tap **Use this folder**, then **Allow**. For melonDS this includes your ROM folder, because melonDS saves next to the ROMs. Using an emulator rhome doesn't know? **Pick a save file** by hand instead.
+3. **First scan:** rhome looks through those folders and works out each game from the save itself. Tap **Done** and your games are in **My saves**.
+
+After that, each launch only checks the saves it already knows. Tap **Scan now** after you start a new game, and **Set up again** after installing another emulator.
+
+### Your data
+
+Everything rhome keeps is in `Android/data/io.github.rdennings.rhome/files/` on the device:
+
+| | |
+|---|---|
+| `bank.json` | your bank: plain JSON, every Pokémon with every format it has lived in |
+| `backups/saves/` | each game save as it was before rhome wrote it (the last 10 per save) |
+| `backups/bank/` | the bank as it was before each change (the last 10) |
+| `setup.json`, `saves.json` | the folders from setup and the saves found; safe to lose after a reinstall |
+| `sprites/` | sprites downloaded from PokeAPI; rhome fetches them again if they're gone |
+
+Android 11 and later hide `Android/data/` from most file managers. To copy everything to a computer: `adb pull /sdcard/Android/data/io.github.rdennings.rhome/files rhome-backup`.
+
 ## Building
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download). From the repo root:
@@ -56,13 +99,13 @@ dotnet publish src/Rhome.Android -c Release -p:AndroidSdkDirectory=$HOME/Library
 adb install -r src/Rhome.Android/bin/Release/net10.0-android/publish/io.github.rdennings.rhome-Signed.apk
 ```
 
-CI builds the APK for every pull request and attaches it to every push to `main` (under the run's **Artifacts**). Those builds are signed with a throwaway debug key, so they're for testing only: installing a later one means uninstalling first, and uninstalling deletes the bank, which lives in the app's storage. With everything installed, `dotnet test --solution Rhome.slnx` builds the whole solution.
+A build from source is signed with your own debug key, not rhome's release key, so **it can't update a Releases install, and a release can't update it**: Android refuses until the app is uninstalled, which deletes the bank. Pick one or the other on a device, and [back up your data](#your-data) before switching.
+
+CI builds the APK for every pull request and attaches it to every push to `main` (under the run's **Artifacts**). Those builds are signed with a throwaway debug key that changes every run, so they're for testing only, with the same caveat. With everything installed, `dotnet test --solution Rhome.slnx` builds the whole solution.
 
 ### Releases
 
-To install rhome without building it, take the APK from the latest [release](https://github.com/rdennings/rhome/releases). Releases are pre-releases, not store releases. Every release is signed with rhome's release key, so a new one installs over the last and keeps your bank. A build from source or CI is signed with a different key, and Android won't install a release over it until it's uninstalled, which deletes the bank: back up `Android/data/io.github.rdennings.rhome/files` before switching.
-
-Pushing a tag like `v0.1.1` builds and publishes a release ([release.yml](.github/workflows/release.yml)). The tag sets the version name, and the version code is derived from it (`v1.2.3` → 1002003), so a higher tag always installs over a lower one. The workflow needs the `RHOME_KEYSTORE_BASE64` and `RHOME_KEYSTORE_PASSWORD` secrets, and checks the signature against the `RHOME_CERT_SHA256` variable. The maintainer can sign a local build with the release key by setting `RHOME_KEYSTORE` (the keystore's path) and `RHOME_KEYSTORE_PASSWORD` before `dotnet publish`.
+Releases are GitHub pre-releases, not store releases. Pushing a tag like `v0.1.1` builds and publishes a release ([release.yml](.github/workflows/release.yml)). The tag sets the version name, and the version code is derived from it (`v1.2.3` → 1002003), so a higher tag always installs over a lower one. The workflow needs the `RHOME_KEYSTORE_BASE64` and `RHOME_KEYSTORE_PASSWORD` secrets, and checks the signature against the `RHOME_CERT_SHA256` variable. The maintainer can sign a local build with the release key by setting `RHOME_KEYSTORE` (the keystore's path) and `RHOME_KEYSTORE_PASSWORD` before `dotnet publish`.
 
 ### Command line
 
