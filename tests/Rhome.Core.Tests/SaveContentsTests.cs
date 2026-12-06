@@ -17,7 +17,7 @@ public class SaveContentsTests
     {
         var save = Load("platinum-us");
         var eevee = save.GetBoxSlotAtIndex(0, 5);
-        save.SetBoxSlotAtIndex(eevee, 2, 6); // box 3, slot 7 counted from 1
+        save.SetBoxSlotAtIndex(eevee, 2, 6, EntityImportSettings.None); // box 3, slot 7 counted from 1
 
         var found = Assert.Single(SaveContents.Boxes(save), s => s.Where.Box == 3);
 

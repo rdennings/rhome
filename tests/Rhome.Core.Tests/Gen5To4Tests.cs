@@ -275,7 +275,7 @@ public class Gen5To4Tests
         var save = Fixtures.Load("platinum-us");
         var pk4 = Converted(WhiteCaught());
 
-        save.SetBoxSlotAtIndex(pk4, 10);
+        save.SetBoxSlotAtIndex(pk4, 10, EntityImportSettings.None);
         var reread = SaveDetector.Detect(save.Write().ToArray())!.Save;
 
         Assert.True(reread.ChecksumsValid, reread.ChecksumInfo);
@@ -389,7 +389,7 @@ public class Gen5To4Tests
         Assert.Contains("fateful encounter", metNote.Message);
 
         var save = Fixtures.Load("emerald");
-        save.SetBoxSlotAtIndex(pk3, 5);
+        save.SetBoxSlotAtIndex(pk3, 5, EntityImportSettings.None);
         Assert.True(SaveDetector.Detect(save.Write().ToArray())!.Save.ChecksumsValid);
     }
 
