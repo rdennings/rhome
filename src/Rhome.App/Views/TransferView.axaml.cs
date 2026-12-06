@@ -34,6 +34,7 @@ public partial class TransferView : UserControl, IGoesBack, IDualScreen
     Place? dragFrom;
     ImportChange? asking;
     IReadOnlyList<BankPokemon> candidates = [];
+    IReadOnlyList<SaveSlot> copies = [];
 
     /// <summary>A slot on either side.</summary>
     abstract record Place;
@@ -195,6 +196,7 @@ public partial class TransferView : UserControl, IGoesBack, IDualScreen
         {
             asking = import;
             candidates = result.Candidates;
+            copies = result.Copies;
             Problem(null);
             return;
         }
@@ -344,13 +346,16 @@ public partial class TransferView : UserControl, IGoesBack, IDualScreen
     /// </summary>
     void ShowChoice()
     {
-        var question = ReturnQuestion.For(pending!.Bank, candidates);
+        var question = ReturnQuestion.For(pending!.Bank, candidates, asking, asking is null ? null : pending.Save(asking.SaveId), copies);
         ChoicePanel.Children.Add(new TextBlock
         {
             Text = question.Question,
             TextWrapping = TextWrapping.Wrap,
             FontWeight = FontWeight.SemiBold,
         });
+        // Issue #152: more than one Pokémon in the save with these IDs, and what rhome knows about which one it sent.
+        if (question.Copies is { } copiesLine)
+            ChoicePanel.Children.Add(new TextBlock { Text = copiesLine, TextWrapping = TextWrapping.Wrap });
         foreach (var choice in question.Choices)
         {
             var button = new Button

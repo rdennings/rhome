@@ -8,9 +8,11 @@ namespace Rhome.App;
 /// <param name="Refusal">Why it can't be done, or null when it was staged.</param>
 /// <param name="Candidates">When an import might be a Pokémon the bank knows: the ones it might be. The screen asks
 /// which, and stages the import again with <see cref="ImportAs"/>.</param>
-public sealed record StageResult(string? Refusal, IReadOnlyList<BankPokemon> Candidates)
+/// <param name="Copies">With <paramref name="Candidates"/>: the save's other slots holding a Pokémon with the same
+/// personality value and trainer IDs (<see cref="IdentityMatch.Copies"/>), for the question to mention.</param>
+public sealed record StageResult(string? Refusal, IReadOnlyList<BankPokemon> Candidates, IReadOnlyList<SaveSlot> Copies)
 {
-    public static StageResult Staged { get; } = new(null, []);
+    public static StageResult Staged { get; } = new(null, [], []);
 
     public bool Succeeded => Refusal is null;
 }
@@ -195,13 +197,13 @@ public sealed class PendingChanges
     public StageResult Stage(Change change, DateTimeOffset now)
     {
         if (LoadProblem is not null)
-            return new StageResult(LoadProblem, []);
+            return new StageResult(LoadProblem, [], []);
         changeset.Add(change);
         var result = runner.Preview(changeset, now);
         if (!result.Succeeded)
         {
             changeset.Remove(change);
-            return new StageResult(result.Refusal, result.Candidates);
+            return new StageResult(result.Refusal, result.Candidates, result.Copies);
         }
         Show(result);
         return StageResult.Staged;

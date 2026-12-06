@@ -26,6 +26,34 @@ public class ReturnTests
         return result;
     }
 
+    /// <summary>
+    /// Brings <paramref name="record"/> back from <paramref name="save"/>. When the save holds another Pokémon with its
+    /// IDs, rhome asks instead of guessing which one it sent (#152), and the answer is given here, as the user would:
+    /// Emerald's fixture holds a copy of Platinum's Kirlia in box 1 slot 1, and a record made with
+    /// <see cref="TestBank.Add"/> leaves the Pokémon it was made from in its save.
+    /// </summary>
+    static TransferResult Return(TestBank bank, string save, SaveSlot slot, BankPokemon record, DateTimeOffset when)
+    {
+        var asked = bank.Import(save, slot, when);
+        if (asked.Succeeded)
+            return asked;
+        Assert.Equal([record], asked.Candidates);
+        Assert.NotEmpty(asked.Copies);
+        return Ok(bank.Import(save, slot, when, ImportAs.Return(record.Id)));
+    }
+
+    static int Index(SaveFile save, SaveSlot slot) => (slot.Box!.Value - 1) * save.BoxSlotCount + slot.Slot - 1;
+
+    static byte[] Stored(PKM pk)
+    {
+        var data = new byte[pk.SIZE_STORED];
+        pk.WriteDecryptedDataStored(data);
+        return data;
+    }
+
+    /// <summary>Where the <c>emerald</c> fixture holds a copy of Platinum's Kirlia: the same personality value and trainer IDs.</summary>
+    static readonly SaveSlot OlderCopy = new(1, 1);
+
     /// <summary>The Platinum Kirlia, holding a Griseous Orb and a Sinnoh ribbon that Emerald can't keep.</summary>
     static (TestBank Bank, BankPokemon Kirlia, PK4 Original) KirliaInTheBank()
     {
@@ -82,7 +110,7 @@ public class ReturnTests
             pk.OriginalTrainerFriendship = 160;
         });
 
-        var back = Ok(bank.Import("emerald", out_.SaveSlot!.Value, Wednesday));
+        var back = Return(bank, "emerald", out_.SaveSlot!.Value, record, Wednesday);
         Assert.True(back.Returned);
         Assert.Same(record, back.Pokemon);
         Assert.True(record.IsInBank);
@@ -112,7 +140,7 @@ public class ReturnTests
     {
         var (bank, record, original) = KirliaInTheBank();
         var out_ = Ok(bank.Withdraw(record, "emerald"));
-        Ok(bank.Import("emerald", out_.SaveSlot!.Value, Wednesday));
+        Return(bank, "emerald", out_.SaveSlot!.Value, record, Wednesday);
 
         // It lost Lucky Chant (a Gen 4 move) in Emerald, so its newest moveset differs from Platinum's.
         var options = Transfers.Movesets(bank.Bank, record, bank.Save("platinum-us"), Thursday);
@@ -160,7 +188,7 @@ public class ReturnTests
         Ok(bank.Import("platinum-us", first.SaveSlot!.Value, Wednesday));
         var inWhite = Ok(bank.Withdraw(record, "white", when: Wednesday));
         Play(bank.Save("white"), inWhite.SaveSlot!.Value, pk => pk.Move2 = (ushort)Move.Round);
-        Ok(bank.Import("white", inWhite.SaveSlot!.Value, Thursday));
+        Return(bank, "white", inWhite.SaveSlot!.Value, record, Thursday);
 
         var result = Ok(bank.Withdraw(record, "platinum-us", when: Thursday.AddDays(1)));
         var pk4 = result.Written!;
@@ -287,6 +315,87 @@ public class ReturnTests
         var asked = bank.Import("emerald", out1.SaveSlot!.Value, Wednesday);
 
         Assert.Equal(2, asked.Candidates.Count);
+    }
+
+    [Fact]
+    public void An_older_copy_in_the_same_save_is_asked_about_not_merged_into_the_record()
+    {
+        // Issue #152: Kirlia goes out to Emerald's box 1 slot 2 and makes progress there; box 1 slot 1 holds an older copy.
+        var (bank, record, _) = KirliaInTheBank();
+        var out_ = Ok(bank.Withdraw(record, "emerald"));
+        var sent = out_.SaveSlot!.Value;
+        Assert.Equal(new SaveSlot(1, 2), sent);
+        var played = Play(bank.Save("emerald"), sent, pk => pk.EXP = Experience.GetEXP(25, pk.PersonalInfo.EXPGrowth));
+        var emerald = bank.Save("emerald");
+        var before = emerald.Write().ToArray();
+        var snapshots = record.Snapshots.ToList();
+
+        var asked = bank.Import("emerald", OlderCopy, Wednesday);
+
+        Assert.False(asked.Succeeded);
+        Assert.Equal([record], asked.Candidates);
+        Assert.Equal([sent], asked.Copies);
+        Assert.Contains("also holds a Pokémon with its personality value and trainer IDs in box 1 slot 2", asked.Refusal);
+        Assert.Equal(before, emerald.Write().ToArray()); // nothing taken out of the save…
+        Assert.False(record.IsInBank); // …or merged into the record
+        Assert.Equal(snapshots, record.Snapshots);
+        Assert.Single(bank.Bank.Pokemon);
+
+        // The copy rhome sent isn't taken on its own either: either one could be it.
+        var alsoAsked = bank.Import("emerald", sent, Wednesday);
+        Assert.Equal([record], alsoAsked.Candidates);
+        Assert.Equal([OlderCopy], alsoAsked.Copies);
+        Assert.Equal(before, emerald.Write().ToArray());
+
+        // What the identity check says on its own, too.
+        var match = Identity.Find(bank.Bank, played, emerald, bank.Id("emerald"), sent);
+        Assert.Null(match.Match);
+        Assert.Equal([OlderCopy], match.Copies);
+        Assert.Equal([OlderCopy], Identity.CopiesOf(emerald, played, sent));
+    }
+
+    [Fact]
+    public void Of_two_copies_the_older_one_can_come_in_as_new_and_then_the_one_sent_returns_on_its_own()
+    {
+        var (bank, record, _) = KirliaInTheBank();
+        var sent = Ok(bank.Withdraw(record, "emerald")).SaveSlot!.Value;
+        var played = Play(bank.Save("emerald"), sent, pk => pk.EXP = Experience.GetEXP(25, pk.PersonalInfo.EXPGrowth));
+        var older = bank.Save("emerald").GetBoxSlotAtIndex(Index(bank.Save("emerald"), OlderCopy));
+
+        var asNew = Ok(bank.Import("emerald", OlderCopy, Wednesday, ImportAs.New));
+        Assert.False(asNew.Returned);
+        Assert.NotSame(record, asNew.Pokemon);
+
+        // Now the one rhome sent is the only Pokémon in Emerald with those IDs: unmistakable again.
+        var back = Ok(bank.Import("emerald", sent, Wednesday));
+        Assert.True(back.Returned);
+        Assert.Same(record, back.Pokemon);
+        Assert.True(record.IsInBank);
+        Assert.Equal(25, record.Summary.Level);
+        Assert.Equal(Stored(played), record.SnapshotIn("PK3")!.Data); // the progress of the copy it sent
+        Assert.Equal(Stored(older), asNew.Pokemon!.SnapshotIn("PK3")!.Data);
+        Assert.Equal(2, bank.Bank.Pokemon.Count);
+    }
+
+    [Fact]
+    public void Of_two_copies_the_one_the_user_names_returns_and_the_other_can_only_come_in_as_new()
+    {
+        var (bank, record, _) = KirliaInTheBank();
+        var sent = Ok(bank.Withdraw(record, "emerald")).SaveSlot!.Value;
+
+        var back = Ok(bank.Import("emerald", sent, Wednesday, ImportAs.Return(record.Id)));
+        Assert.True(back.Returned);
+        Assert.True(record.IsInBank);
+
+        // Kirlia is in the bank now, so the other copy can't be it coming back: only a candidate, with no copies left.
+        var asked = bank.Import("emerald", OlderCopy, Wednesday);
+        Assert.Equal([record], asked.Candidates);
+        Assert.Empty(asked.Copies);
+        Assert.Equal("That one is in the bank already, not out in a game.",
+            bank.Import("emerald", OlderCopy, Wednesday, ImportAs.Return(record.Id)).Refusal);
+        var asNew = Ok(bank.Import("emerald", OlderCopy, Wednesday, ImportAs.New));
+        Assert.False(asNew.Returned);
+        Assert.Equal(2, bank.Bank.Pokemon.Count);
     }
 
     [Fact]

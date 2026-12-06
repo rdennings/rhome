@@ -195,12 +195,13 @@ public sealed class TransferTests : IDisposable
         var emerald = pending.Open(Opened(GameVersion.E));
         var kirlia = Guid.NewGuid();
 
-        // Platinum → Emerald, where Kirlia loses Lucky Chant; then back to the bank.
+        // Platinum → Emerald, where Kirlia loses Lucky Chant; then back to the bank. (Emerald's box 1 slot 1 holds a copy of
+        // it, so the user says which one is coming back: #152.)
         pending.Stage(new ImportChange(platinum, new SaveSlot(null, 1), new BankSlot(1, 1), NewId: kirlia), Now);
         pending.Stage(new WithdrawChange(kirlia, emerald, new SaveSlot(1, 2)), Now);
         Assert.Contains("Gen 4 moves", pending.Outcomes[1].Kept, StringComparison.Ordinal);
         Assert.True(pending.Save(Now).Written);
-        Assert.True(pending.Stage(new ImportChange(emerald, new SaveSlot(1, 2)), Now.AddHours(1)).Succeeded);
+        Assert.True(pending.Stage(new ImportChange(emerald, new SaveSlot(1, 2), How: ImportAs.Return(kirlia)), Now.AddHours(1)).Succeeded);
         Assert.True(pending.Save(Now.AddHours(1)).Written);
 
         // Into Platinum: both movesets are offered, and the newest is the default.
@@ -244,23 +245,29 @@ public sealed class TransferTests : IDisposable
         Assert.NotEqual(0, pending.Save(platinum).GetBoxSlotAtIndex(0).Species); // back in Platinum's box, as the changes leave it
     }
 
-    /// <summary>Kirlia from Platinum's party, saved out into Emerald's box 1 slot 2.</summary>
-    async Task<(PendingChanges Pending, Guid Emerald, BankPokemon Kirlia)> KirliaOutInEmerald()
+    static readonly SaveSlot KirliaInPlatinum = new(null, 1);
+    static readonly SaveSlot GastlyInPlatinum = new(1, 3);
+
+    /// <summary>Where the <c>emerald</c> fixture holds an older copy of Platinum's Kirlia (the same IDs).</summary>
+    static readonly SaveSlot OlderCopy = new(1, 1);
+
+    /// <summary>A Platinum Pokémon into the bank's box 1 slot 1, saved out into Emerald's box 1 slot 2.</summary>
+    async Task<(PendingChanges Pending, Guid Emerald, BankPokemon Pokemon)> OutInEmerald(SaveSlot from)
     {
         var pending = await Start();
         var platinum = pending.Open(Opened(GameVersion.Pt));
         var emerald = pending.Open(Opened(GameVersion.E));
-        var kirlia = Guid.NewGuid();
-        pending.Stage(new ImportChange(platinum, new SaveSlot(null, 1), new BankSlot(1, 1), NewId: kirlia), Now);
-        pending.Stage(new WithdrawChange(kirlia, emerald, new SaveSlot(1, 2)), Now);
+        var id = Guid.NewGuid();
+        pending.Stage(new ImportChange(platinum, from, new BankSlot(1, 1), NewId: id), Now);
+        pending.Stage(new WithdrawChange(id, emerald, new SaveSlot(1, 2)), Now);
         Assert.True(pending.Save(Now).Written);
-        return (pending, emerald, pending.Bank.Pokemon.Single(p => p.Id == kirlia));
+        return (pending, emerald, pending.Bank.Pokemon.Single(p => p.Id == id));
     }
 
     [Fact]
     public async Task A_pokemon_coming_back_unmistakably_goes_back_to_its_place_wherever_it_was_dropped()
     {
-        var (pending, emerald, kirlia) = await KirliaOutInEmerald();
+        var (pending, emerald, gastly) = await OutInEmerald(GastlyInPlatinum);
 
         var staged = pending.Stage(new ImportChange(emerald, new SaveSlot(1, 2), new BankSlot(2, 5), NewId: Guid.NewGuid()), Now.AddHours(1));
 
@@ -268,7 +275,7 @@ public sealed class TransferTests : IDisposable
         Assert.Empty(staged.Candidates);
         var outcome = Assert.Single(pending.Outcomes);
         Assert.True(outcome.Returned);
-        Assert.Equal(kirlia.Id, Assert.Single(pending.Bank.Pokemon).Id);
+        Assert.Equal(gastly.Id, Assert.Single(pending.Bank.Pokemon).Id);
         Assert.True(pending.Bank.Pokemon[0].IsInBank);
         Assert.Null(pending.Bank.At(new BankSlot(2, 5)));
         var line = Assert.Single(PendingView.Lines(pending));
@@ -277,27 +284,101 @@ public sealed class TransferTests : IDisposable
     }
 
     [Fact]
+    public async Task With_two_copies_in_the_save_neither_comes_back_on_its_own_and_each_can_still_come_in()
+    {
+        // Issue #152: Kirlia goes out to Emerald's box 1 slot 2, next to the older copy of it in box 1 slot 1.
+        var (pending, emerald, kirlia) = await OutInEmerald(KirliaInPlatinum);
+        // In the game, the older copy gains some EXP (the fixture's copy starts with the very data rhome writes), and the
+        // save is opened again.
+        var save = Read(EmeraldPath);
+        var trained = save.GetBoxSlotAtIndex(0);
+        trained.EXP += 50;
+        trained.RefreshChecksum();
+        save.SetBoxSlotAtIndex(trained, 0, EntityImportSettings.None);
+        File.WriteAllBytes(EmeraldPath, save.Write().ToArray());
+        File.SetLastWriteTimeUtc(EmeraldPath, DateTime.UtcNow.AddMinutes(5));
+        Assert.Equal(emerald, pending.Open(Opened(GameVersion.E)));
+        var sent = Read(EmeraldPath).GetBoxSlotAtIndex(1);
+        var older = Guid.NewGuid();
+
+        // The older copy isn't merged into Kirlia's record: the user is asked, and nothing is staged.
+        var asked = pending.Stage(new ImportChange(emerald, OlderCopy, NewId: older), Now.AddHours(1));
+        Assert.False(asked.Succeeded);
+        Assert.Equal([kirlia.Id], asked.Candidates.Select(c => c.Id));
+        Assert.Equal([new SaveSlot(1, 2)], asked.Copies);
+        Assert.True(pending.IsEmpty);
+        var question = ReturnQuestion.For(pending.Bank, asked.Candidates, new ImportChange(emerald, OlderCopy), pending.Save(emerald), asked.Copies);
+        Assert.Equal(kirlia.Id, Assert.Single(question.Choices).Id);
+        Assert.Contains("The one in box 1 slot 2 is still exactly as rhome wrote it.", question.Copies, StringComparison.Ordinal);
+
+        // Kept as a new Pokémon, it leaves the one rhome sent as the only one with those IDs, so that one comes back on its own.
+        Assert.True(pending.Stage(new ImportChange(emerald, OlderCopy, NewId: older, How: ImportAs.New), Now.AddHours(1)).Succeeded);
+        var back = pending.Stage(new ImportChange(emerald, new SaveSlot(1, 2), NewId: Guid.NewGuid()), Now.AddHours(1));
+        Assert.True(back.Succeeded, back.Refusal);
+        Assert.Equal([false, true], pending.Outcomes.Select(o => o.Returned));
+        Assert.True(pending.Save(Now.AddHours(1)).Written);
+
+        var bank = platform.Storage.Bank.Load();
+        Assert.Equal(2, bank.Pokemon.Count);
+        var returned = bank.Pokemon.Single(p => p.Id == kirlia.Id);
+        Assert.True(returned.IsInBank);
+        Assert.Equal(new BankSlot(1, 1), returned.Slot);
+        Assert.True(Identity.AsWritten(returned, sent)); // the copy rhome sent, not the older one
+        Assert.False(Identity.AsWritten(bank.Pokemon.Single(p => p.Id == older), sent));
+        Assert.Equal(0, Read(EmeraldPath).GetBoxSlotAtIndex(0).Species);
+        Assert.Equal(0, Read(EmeraldPath).GetBoxSlotAtIndex(1).Species);
+    }
+
+    [Fact]
+    public async Task With_two_copies_in_the_save_the_user_says_which_one_comes_back_and_the_other_can_only_be_new()
+    {
+        var (pending, emerald, kirlia) = await OutInEmerald(KirliaInPlatinum);
+
+        var asked = pending.Stage(new ImportChange(emerald, new SaveSlot(1, 2)), Now.AddHours(1));
+        Assert.False(asked.Succeeded);
+        Assert.Equal([OlderCopy], asked.Copies);
+        var question = ReturnQuestion.For(pending.Bank, asked.Candidates, new ImportChange(emerald, new SaveSlot(1, 2)), pending.Save(emerald), asked.Copies);
+        // The fixture's copy holds the very data rhome writes for this Kirlia: a clone, as far as anyone can tell.
+        Assert.Contains("Both are still exactly as rhome wrote it, so the bank gets the same data whichever one comes back.",
+            question.Copies, StringComparison.Ordinal);
+
+        Assert.True(pending.Stage(new ImportChange(emerald, new SaveSlot(1, 2), How: ImportAs.Return(kirlia.Id)), Now.AddHours(1)).Succeeded);
+        Assert.True(Assert.Single(pending.Outcomes).Returned);
+
+        // Kirlia is back in the bank, so the older copy can't be it coming back: it can only come in as a new Pokémon.
+        var second = pending.Stage(new ImportChange(emerald, OlderCopy), Now.AddHours(1));
+        Assert.False(second.Succeeded);
+        Assert.Empty(second.Copies);
+        Assert.Empty(ReturnQuestion.For(pending.Bank, second.Candidates, new ImportChange(emerald, OlderCopy), pending.Save(emerald), second.Copies).Choices);
+        Assert.True(pending.Stage(new ImportChange(emerald, OlderCopy, NewId: Guid.NewGuid(), How: ImportAs.New), Now.AddHours(1)).Succeeded);
+
+        Assert.True(pending.Save(Now.AddHours(1)).Written);
+        var bank = platform.Storage.Bank.Load();
+        Assert.Equal(2, bank.Pokemon.Count);
+        Assert.True(bank.Pokemon.Single(p => p.Id == kirlia.Id).IsInBank);
+    }
+
+    [Fact]
     public async Task A_placeholder_whose_pokemon_left_its_save_is_cleared_through_Save_and_the_bank_backup_keeps_it()
     {
-        var (pending, emerald, kirlia) = await KirliaOutInEmerald();
-        Assert.Equal(PlaceholderState.Out, Placeholders.InSave(pending.Bank, kirlia, emerald, pending.Save(emerald))?.State);
+        var (pending, emerald, gastly) = await OutInEmerald(GastlyInPlatinum);
+        Assert.Equal(PlaceholderState.Out, Placeholders.InSave(pending.Bank, gastly, emerald, pending.Save(emerald))?.State);
 
-        // In the game, Kirlia leaves the box, and so does the older copy of it the fixture holds in box 1 slot 1 (with the
-        // same IDs, it would keep the placeholder from being stale); the save is opened again.
+        // In the game, Gastly leaves the box; the save is opened again.
         var save = Read(EmeraldPath);
-        save.SetBoxSlotAtIndex(save.BlankPKM, 0, EntityImportSettings.None);
         save.SetBoxSlotAtIndex(save.BlankPKM, 1, EntityImportSettings.None);
         File.WriteAllBytes(EmeraldPath, save.Write().ToArray());
         File.SetLastWriteTimeUtc(EmeraldPath, DateTime.UtcNow.AddMinutes(5));
         Assert.Equal(emerald, pending.Open(Opened(GameVersion.E)));
-        var status = Placeholders.InSave(pending.Bank, kirlia, emerald, pending.Save(emerald));
+        var status = Placeholders.InSave(pending.Bank, gastly, emerald, pending.Save(emerald));
         Assert.Equal(PlaceholderState.LeftSave, status?.State);
         var emeraldBytes = File.ReadAllBytes(EmeraldPath);
 
-        Assert.True(pending.Stage(new ClearPlaceholderChange(kirlia.Id), Now.AddHours(1)).Succeeded);
+        Assert.True(pending.Stage(new ClearPlaceholderChange(gastly.Id), Now.AddHours(1)).Succeeded);
 
         Assert.Empty(pending.Bank.Pokemon); // shown as the changes leave it
-        Assert.Equal(new PendingLine("Kirlia · Lv20", "Placeholder cleared · Bank Box 1", PendingDirection.InBank, 0), Assert.Single(PendingView.Lines(pending)));
+        Assert.Equal(new PendingLine($"Gastly · Lv{gastly.Summary.Level}", "Placeholder cleared · Bank Box 1", PendingDirection.InBank, 0),
+            Assert.Single(PendingView.Lines(pending)));
         Assert.Equal([new BankSlot(1, 1)], PendingView.ClearedInBank(pending));
         Assert.Single(platform.Storage.Bank.Load().Pokemon); // nothing written yet
 
@@ -308,15 +389,33 @@ public sealed class TransferTests : IDisposable
         Assert.Contains(platform.Storage.Backups.BankBackups(), path =>
         {
             using var stream = File.OpenRead(path);
-            return BankJson.Read(stream).Pokemon.SingleOrDefault(p => p.Id == kirlia.Id) is { IsInBank: false } kept
-                   && kept.Snapshots.Count == kirlia.Snapshots.Count;
+            return BankJson.Read(stream).Pokemon.SingleOrDefault(p => p.Id == gastly.Id) is { IsInBank: false } kept
+                   && kept.Snapshots.Count == gastly.Snapshots.Count;
         });
+    }
+
+    [Fact]
+    public async Task A_placeholder_whose_pokemon_left_but_an_older_copy_stayed_isnt_offered_for_clearing()
+    {
+        // Issue #152: Kirlia leaves Emerald, but the older copy with its IDs stays: rhome can't tell them apart.
+        var (pending, emerald, kirlia) = await OutInEmerald(KirliaInPlatinum);
+        var save = Read(EmeraldPath);
+        save.SetBoxSlotAtIndex(save.BlankPKM, 1, EntityImportSettings.None);
+        File.WriteAllBytes(EmeraldPath, save.Write().ToArray());
+        File.SetLastWriteTimeUtc(EmeraldPath, DateTime.UtcNow.AddMinutes(5));
+        Assert.Equal(emerald, pending.Open(Opened(GameVersion.E)));
+
+        var status = Placeholders.InSave(pending.Bank, kirlia, emerald, pending.Save(emerald))!;
+
+        Assert.Equal(PlaceholderState.Moved, status.State);
+        Assert.False(status.IsStale);
+        Assert.Equal(OlderCopy, status.Now);
     }
 
     [Fact]
     public async Task A_placeholder_whose_save_is_gone_from_My_saves_is_stale()
     {
-        var (pending, _, kirlia) = await KirliaOutInEmerald();
+        var (pending, _, kirlia) = await OutInEmerald(KirliaInPlatinum);
         Assert.Equal(PlaceholderState.Out, Placeholders.InMySaves(pending.Bank, kirlia, saves)?.State);
 
         File.Delete(EmeraldPath);

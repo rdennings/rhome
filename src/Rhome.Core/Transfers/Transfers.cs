@@ -8,7 +8,7 @@ public sealed class TransferResult
 {
     TransferResult(BankPokemon? pokemon, SaveSlot? saveSlot, PKM? written, string? refusal,
         IReadOnlyList<ConversionNote> notes, IReadOnlyList<string> bookkeeping, bool returned = false,
-        IReadOnlyList<BankPokemon>? candidates = null)
+        IReadOnlyList<BankPokemon>? candidates = null, IReadOnlyList<SaveSlot>? copies = null)
     {
         Pokemon = pokemon;
         SaveSlot = saveSlot;
@@ -18,6 +18,7 @@ public sealed class TransferResult
         Bookkeeping = bookkeeping;
         Returned = returned;
         Candidates = candidates ?? [];
+        Copies = copies ?? [];
     }
 
     /// <summary>
@@ -49,6 +50,12 @@ public sealed class TransferResult
     /// </summary>
     public IReadOnlyList<BankPokemon> Candidates { get; }
 
+    /// <summary>
+    /// With <see cref="Candidates"/>: the other slots in the save that hold a Pokémon with this one's personality value
+    /// and trainer IDs (<see cref="IdentityMatch.Copies"/>), so the UI can say why it asks.
+    /// </summary>
+    public IReadOnlyList<SaveSlot> Copies { get; }
+
     [MemberNotNullWhen(true, nameof(Pokemon), nameof(SaveSlot))]
     [MemberNotNullWhen(false, nameof(Refusal))]
     public bool Succeeded => Refusal is null;
@@ -59,10 +66,14 @@ public sealed class TransferResult
 
     internal static TransferResult Refused(string reason) => new(null, null, null, reason, [], []);
 
-    internal static TransferResult Ask(IReadOnlyList<BankPokemon> candidates) =>
+    internal static TransferResult Ask(IdentityMatch match) =>
         new(null, null, null,
-            "This might be a Pokémon that's already in the bank. Choose which one it is, or import it as a new one.",
-            [], [], candidates: candidates);
+            match.Copies.Count == 0
+                ? "This might be a Pokémon that's already in the bank. Choose which one it is, or import it as a new one."
+                : $"This might be a Pokémon that's already in the bank, but the save also holds a Pokémon with its " +
+                  $"personality value and trainer IDs in {string.Join(", ", match.Copies)}, so rhome can't tell which one " +
+                  "it is. Choose which bank Pokémon it is, or import it as a new one.",
+            [], [], candidates: match.Candidates, copies: match.Copies);
 }
 
 /// <summary>How an import treats a Pokémon the bank may already know.</summary>
@@ -107,7 +118,8 @@ public static class Transfers
     /// its snapshot in this format is replaced by the one it comes back with, so its progress follows the newest
     /// game, and it returns to its placeholder slot. Anything else becomes a new record with a snapshot, in
     /// <paramref name="into"/> or the bank's first free slot. When it only might be a known Pokémon, nothing
-    /// happens and the result lists the candidates; <paramref name="how"/> carries the user's answer.
+    /// happens and the result lists the candidates; <paramref name="how"/> carries the user's answer. That includes a
+    /// save holding two Pokémon with the same identity: each can still come in, one as the return and the other as new.
     /// </remarks>
     /// <param name="saveId">The bank's ID for this save (<see cref="BankSave.Id"/>); it must be in <see cref="Bank.Saves"/>.</param>
     /// <param name="newId">The ID a new record gets; a new one when null.</param>
@@ -132,7 +144,7 @@ public static class Transfers
         BankPokemon? returning = null;
         if (!how.AsNew)
         {
-            var match = Identity.Find(bank, pk, saveId);
+            var match = Identity.Find(bank, pk, save, saveId, from);
             if (how.ReturningTo is { } chosen)
             {
                 returning = bank.Pokemon.Find(p => p.Id == chosen)
@@ -145,7 +157,7 @@ public static class Transfers
             else if (match.Match is not null)
                 returning = match.Match;
             else if (match.Candidates.Count > 0)
-                return TransferResult.Ask(match.Candidates);
+                return TransferResult.Ask(match);
         }
 
         if (returning is not null)

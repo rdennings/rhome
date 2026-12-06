@@ -106,12 +106,29 @@ public sealed class PokemonDetails
         if (pk is null || pk.Species == 0)
             return null;
 
-        var record = Identity.Find(bank, pk, saveId).Match;
+        var match = Identity.Find(bank, pk, save, saveId, slot);
+        var record = match.Match;
         var where = slot.IsParty
             ? $"In {saveTitle}, party slot {slot.Slot}."
             : $"In {saveTitle}, {SaveContents.BoxName(save, slot.Box!.Value)} slot {slot.Slot}.";
         if (record is not null)
             where += $" It's out from the bank, where {bank.Boxes.Describe(record.Slot)} is kept for it.";
+        else if (match.Copies.Count > 0 && match.Candidates.Where(c => c.CheckedOut?.SaveId == saveId).ToList() is [var sent])
+        {
+            // Issue #152: the save holds more than one Pokémon with these IDs, and the bank sent one of them here. The one
+            // in the slot it went into is shown with what the bank holds, as its placeholder counts it (Placeholders.InSave);
+            // that's only for showing: bringing either back asks which one it is.
+            var others = $"this game's {Placeholders.Slots(match.Copies)} also " +
+                         $"{(match.Copies.Count == 1 ? "holds a Pokémon" : "hold Pokémon")} with its personality value and trainer IDs";
+            if (sent.CheckedOut!.Slot == slot)
+            {
+                record = sent;
+                where += $" It's out from the bank, where {bank.Boxes.Describe(record.Slot)} is kept for it. But {others}, " +
+                         "so bringing it back asks which one it is.";
+            }
+            else
+                where += $" It may be the Pokémon the bank sent here, into {sent.CheckedOut.Slot}, but {others}, so rhome can't tell which.";
+        }
         return Build(pk, SaveDetector.GameOf(save), bank, record, saveName, where, note: null);
     }
 

@@ -296,9 +296,10 @@ public class ChangesetTests
         Assert.Null(withdraw.Movesets); // it has never been in Gen 3 before
         Assert.Null(sent.Outcomes[0].Kept);
 
-        // Back from Emerald, then into Platinum: its Emerald moves, or the Platinum ones with Lucky Chant.
+        // Back from Emerald, then into Platinum: its Emerald moves, or the Platinum ones with Lucky Chant. (Emerald's box 1
+        // slot 1 holds a copy of this Kirlia, so the user says which one is coming back: #152.)
         var back = world.Changeset("emerald");
-        back.Add(new ImportChange(emerald, Assert.IsType<CheckOut>(world.Bank.Pokemon[0].CheckedOut).Slot));
+        back.Add(new ImportChange(emerald, Assert.IsType<CheckOut>(world.Bank.Pokemon[0].CheckedOut).Slot, How: ImportAs.Return(id)));
         Assert.True(world.Runner.Apply(back, Monday.AddHours(1)).Written);
 
         var home = world.Changeset("platinum-us");
@@ -397,7 +398,8 @@ public class ChangesetTests
         var (world, kirlia) = OutInEmerald();
         var newId = Guid.NewGuid();
         var changeset = world.Changeset("emerald", "platinum-us");
-        changeset.Add(new ImportChange(world.Id("emerald"), kirlia.CheckedOut!.Slot, new BankSlot(2, 1), NewId: Guid.NewGuid()));
+        // Emerald's box 1 slot 1 holds a copy of this Kirlia, so the user says which one is coming back (#152).
+        changeset.Add(new ImportChange(world.Id("emerald"), kirlia.CheckedOut!.Slot, new BankSlot(2, 1), ImportAs.Return(kirlia.Id), Guid.NewGuid()));
         changeset.Add(new ImportChange(world.Id("platinum-us"), new SaveSlot(1, 1), NewId: newId));
 
         var result = world.Runner.Preview(changeset, Monday.AddHours(1));
@@ -406,5 +408,23 @@ public class ChangesetTests
         Assert.Equal((kirlia.Id, true), (result.Outcomes[0].Pokemon!.Id, result.Outcomes[0].Returned));
         Assert.Equal(kirlia.Slot, result.Outcomes[0].Pokemon!.Slot); // back to its place, not where it was dropped
         Assert.Equal((newId, false), (result.Outcomes[1].Pokemon!.Id, result.Outcomes[1].Returned));
+    }
+
+    [Fact]
+    public void An_import_from_a_save_holding_two_copies_is_refused_with_the_candidates_and_the_copies()
+    {
+        // Issue #152: Kirlia is out in Emerald's box 1 slot 2, and box 1 slot 1 holds a copy with its IDs.
+        var (world, kirlia) = OutInEmerald();
+        var files = world.Files();
+        var changeset = world.Changeset("emerald");
+        changeset.Add(new ImportChange(world.Id("emerald"), new SaveSlot(1, 1)));
+
+        var result = world.Runner.Apply(changeset, Monday.AddHours(1));
+
+        Assert.False(result.Written);
+        Assert.Equal([kirlia.Id], result.Candidates.Select(c => c.Id));
+        Assert.Equal([kirlia.CheckedOut!.Slot], result.Copies);
+        Assert.Equal(files.Saves["emerald"], world.Save("emerald").Bytes);
+        Assert.Equal(files.Bank, world.BankFile.Bytes);
     }
 }

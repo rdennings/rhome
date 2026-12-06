@@ -53,7 +53,13 @@ public sealed class TransferCommandTests : IDisposable
         Assert.Contains("Withdraw Kirlia into Emerald (Emerald.srm), box 1 slot 2", withdrawn.Output);
         Assert.Equal((ushort)Species.Kirlia, At(emerald, 1, 2).Species);
 
-        var back = Ok("import", emerald, "box:1:2");
+        // Emerald's box 1 slot 1 holds an older copy of this Kirlia, so rhome can't tell which one it sent: it asks (#152).
+        var asked = Run("import", emerald, "box:1:2");
+        Assert.Equal(Cli.Failed, asked.Code);
+        Assert.Contains("also holds a Pokémon with its personality value and trainer IDs in box 1 slot 1", asked.Error);
+        Assert.Matches(@"maybe:\s+1  Kirlia\s+Lv  20 ♀  out in Emerald \(Emerald\.srm\) \(box 1 slot 2\)  id [0-9a-f]{8}", asked.Error);
+        Assert.Contains("the other can then be imported with --new", asked.Error);
+        var back = Ok("import", emerald, "box:1:2", "--returning", "1:1");
         Assert.Contains("Return Kirlia from Emerald (Emerald.srm), box 1 slot 2, to Box 1 slot 1", back.Output);
         Ok("withdraw", "1:1", platinum, "box:1:5", "--moves", "last");
 

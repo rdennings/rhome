@@ -265,6 +265,8 @@ static class BankCommands
                     Error.WriteLine($"  maybe: {Line(Bank, candidate)}");
                 if (result.Candidates.Count > 0)
                     Error.WriteLine("Run it again with --returning <id> if it's one of these, or --new if it isn't.");
+                if (result.Candidates.Count > 0 && result.Copies.Count > 0)
+                    Error.WriteLine("Whichever one comes back, the other can then be imported with --new.");
                 return Cli.Failed;
             }
             Output.WriteLine(dryRun

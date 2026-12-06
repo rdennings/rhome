@@ -121,13 +121,14 @@ public sealed class ChangesetResult
 {
     internal ChangesetResult(IReadOnlyList<ChangeOutcome> outcomes, string? refusal, Change? failed,
         IReadOnlyList<BankPokemon> candidates, bool written, Bank? bank = null,
-        IReadOnlyDictionary<Guid, SaveFile>? saves = null)
+        IReadOnlyDictionary<Guid, SaveFile>? saves = null, IReadOnlyList<SaveSlot>? copies = null)
     {
         Saves = saves ?? new Dictionary<Guid, SaveFile>();
         Outcomes = outcomes;
         Refusal = refusal;
         Failed = failed;
         Candidates = candidates;
+        Copies = copies ?? [];
         Written = written;
         Bank = bank;
     }
@@ -155,6 +156,9 @@ public sealed class ChangesetResult
 
     /// <summary>When an import needs the user to say which bank Pokémon it is (see <see cref="TransferResult.Candidates"/>).</summary>
     public IReadOnlyList<BankPokemon> Candidates { get; }
+
+    /// <summary>With <see cref="Candidates"/>: the save's other slots holding a Pokémon with the same identity (see <see cref="TransferResult.Copies"/>).</summary>
+    public IReadOnlyList<SaveSlot> Copies { get; }
 
     /// <summary>True once the saves and the bank were written.</summary>
     public bool Written { get; }
@@ -206,16 +210,16 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
         {
             var (opened, problem) = Open(bank, changeset, id);
             if (opened is null)
-                return Refused(problem, null, [], []);
+                return Refused(problem, null, [], [], []);
             open[id] = opened;
         }
 
         var outcomes = new List<ChangeOutcome>();
         foreach (var change in changeset.Changes)
         {
-            var (outcome, problem, candidates) = Do(bank, open, change, now, outcomes);
+            var (outcome, problem, asked) = Do(bank, open, change, now, outcomes);
             if (problem is not null)
-                return Refused(problem, change, outcomes, candidates);
+                return Refused(problem, change, outcomes, asked?.Candidates ?? [], asked?.Copies ?? []);
             outcomes.Add(outcome!);
         }
 
@@ -310,7 +314,7 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
     }
 
     /// <param name="earlier">What the changes before this one did.</param>
-    static (ChangeOutcome? Outcome, string? Problem, IReadOnlyList<BankPokemon> Candidates) Do(
+    static (ChangeOutcome? Outcome, string? Problem, TransferResult? Asked) Do(
         Bank bank, Dictionary<Guid, OpenSave> open, Change change, DateTimeOffset now, IReadOnlyList<ChangeOutcome> earlier)
     {
         switch (change)
@@ -319,34 +323,34 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
             {
                 var result = Transfers.Import(bank, open[i.SaveId].Save, i.SaveId, i.From, now, i.Into, i.How, i.NewId);
                 if (!result.Succeeded)
-                    return (null, result.Refusal, result.Candidates);
+                    return (null, result.Refusal, result);
                 var what = $"{(result.Returned ? "Return" : "Import")} {Species(result.Pokemon)} from {Name(bank, i.SaveId)}, {i.From}, " +
                            $"to {bank.Boxes.Describe(result.Pokemon.Slot)}";
-                return (new ChangeOutcome(change, what, result.Notes, result.Bookkeeping, Pokemon: result.Pokemon, Returned: result.Returned), null, []);
+                return (new ChangeOutcome(change, what, result.Notes, result.Bookkeeping, Pokemon: result.Pokemon, Returned: result.Returned), null, null);
             }
             case WithdrawChange w:
             {
                 if (bank.Pokemon.Find(p => p.Id == w.PokemonId) is not { } record)
-                    return (null, $"The bank has no Pokémon {w.PokemonId}.", []);
+                    return (null, $"The bank has no Pokémon {w.PokemonId}.", null);
                 var save = open[w.SaveId].Save;
                 // Both read the record as it is before the withdraw adds a snapshot in this save's format.
                 var options = record.IsInBank ? Transfers.Movesets(bank, record, save, now) : null;
                 var from = record.Newest.Format;
                 var result = Transfers.Withdraw(bank, w.PokemonId, save, w.SaveId, now, w.To, w.Moves);
                 if (!result.Succeeded)
-                    return (null, result.Refusal, []);
+                    return (null, result.Refusal, null);
                 var what = $"Withdraw {Species(result.Pokemon)} into {Name(bank, w.SaveId)}, {result.SaveSlot}";
                 return (new ChangeOutcome(change, what, result.Notes, result.Bookkeeping,
                     Kept(result.Notes, from, save.PKMType.Name),
-                    options?.LastInThisGame is null ? null : options, result.Pokemon), null, []);
+                    options?.LastInThisGame is null ? null : options, result.Pokemon), null, null);
             }
             case MoveInBankChange m:
             {
                 var record = bank.Pokemon.Find(p => p.Id == m.PokemonId);
                 if (record is null)
-                    return (null, $"The bank has no Pokémon {m.PokemonId}.", []);
+                    return (null, $"The bank has no Pokémon {m.PokemonId}.", null);
                 if (bank.Boxes.Box(m.To.Box) is null || m.To.Slot is < 1 or > BankBox.SlotCount)
-                    return (null, $"{bank.Boxes.Describe(m.To)} doesn't exist.", []);
+                    return (null, $"{bank.Boxes.Describe(m.To)} doesn't exist.", null);
                 var from = record.Slot;
                 var other = bank.At(m.To);
                 record.Slot = m.To;
@@ -355,69 +359,69 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
                 var what = other is null || other == record
                     ? $"Move {Species(record)} to {bank.Boxes.Describe(m.To)}"
                     : $"Swap {Species(record)} ({bank.Boxes.Describe(from)}) with {Species(other)} ({bank.Boxes.Describe(m.To)})";
-                return (new ChangeOutcome(change, what, [], []), null, []);
+                return (new ChangeOutcome(change, what, [], []), null, null);
             }
             case AddBoxChange a:
             {
                 var (name, problem) = BoxGroup.CleanName(a.Name);
                 if (problem is not null)
-                    return (null, problem, []);
+                    return (null, problem, null);
                 if (a.Id < 1 || bank.Boxes.Box(a.Id) is not null)
-                    return (null, $"There's already a box with ID {a.Id}.", []);
+                    return (null, $"There's already a box with ID {a.Id}.", null);
                 bank.Boxes.Boxes.Add(new BankBox { Id = a.Id, Name = name! });
-                return (Done(change, $"Add box {name}"), null, []);
+                return (Done(change, $"Add box {name}"), null, null);
             }
             case RenameBoxChange r:
             {
                 if (bank.Boxes.Box(r.BoxId) is not { } box)
-                    return (null, NoBox(r.BoxId), []);
+                    return (null, NoBox(r.BoxId), null);
                 var (name, problem) = BoxGroup.CleanName(r.Name);
                 if (problem is not null)
-                    return (null, problem, []);
+                    return (null, problem, null);
                 var old = box.Name;
                 box.Name = name!;
-                return (Done(change, $"Rename box {old} to {name}"), null, []);
+                return (Done(change, $"Rename box {old} to {name}"), null, null);
             }
             case MoveBoxChange mb:
             {
                 if (bank.Boxes.Box(mb.BoxId) is not { } box)
-                    return (null, NoBox(mb.BoxId), []);
+                    return (null, NoBox(mb.BoxId), null);
                 var boxes = bank.Boxes.Boxes;
                 if (mb.Position < 1 || mb.Position > boxes.Count)
-                    return (null, $"There's no place {mb.Position}: the bank has {boxes.Count} boxes.", []);
+                    return (null, $"There's no place {mb.Position}: the bank has {boxes.Count} boxes.", null);
                 boxes.Remove(box);
                 boxes.Insert(mb.Position - 1, box);
-                return (Done(change, $"Move box {box.Name} to place {mb.Position}"), null, []);
+                return (Done(change, $"Move box {box.Name} to place {mb.Position}"), null, null);
             }
             case DeleteBoxChange d:
             {
                 if (bank.Boxes.Box(d.BoxId) is not { } box)
-                    return (null, NoBox(d.BoxId), []);
+                    return (null, NoBox(d.BoxId), null);
                 if (bank.Boxes.Boxes.Count == 1)
-                    return (null, "The bank needs at least one box.", []);
+                    return (null, "The bank needs at least one box.", null);
                 var inside = bank.Pokemon.Where(p => p.Slot.Box == box.Id).ToList();
                 if (inside.Count > 0)
                 {
                     var away = inside.Count(p => !p.IsInBank);
                     return (null, $"{box.Name} isn't empty: move its {Plural(inside.Count, "Pokémon")} out first" +
-                                  (away > 0 ? $" ({away} of them out in a game, holding their place)." : "."), []);
+                                  (away > 0 ? $" ({away} of them out in a game, holding their place)." : "."), null);
                 }
                 bank.Boxes.Boxes.Remove(box);
-                return (Done(change, $"Delete box {box.Name}"), null, []);
+                return (Done(change, $"Delete box {box.Name}"), null, null);
             }
             case ClearPlaceholderChange c:
             {
                 if (bank.Pokemon.Find(p => p.Id == c.PokemonId) is not { } record)
-                    return (null, $"The bank has no Pokémon {c.PokemonId}.", []);
+                    return (null, $"The bank has no Pokémon {c.PokemonId}.", null);
                 if (record.CheckedOut is not { } away)
-                    return (null, $"{Species(record)} is in the bank, not out in a game, so it has no placeholder to clear.", []);
+                    return (null, $"{Species(record)} is in the bank, not out in a game, so it has no placeholder to clear.", null);
                 // Its placeholder is fresh: an earlier change sent it out. Undo that instead.
                 if (earlier.Any(o => o.Change is WithdrawChange w && w.PokemonId == record.Id))
-                    return (null, $"{Species(record)} goes out to {Name(bank, away.SaveId)} with a change that isn't saved yet: undo that change instead.", []);
+                    return (null, $"{Species(record)} goes out to {Name(bank, away.SaveId)} with a change that isn't saved yet: undo that change instead.", null);
                 bank.Pokemon.Remove(record);
                 var what = $"Clear the placeholder of {Species(record)} in {bank.Boxes.Describe(record.Slot)} " +
                            $"(out in {Name(bank, away.SaveId)}, {away.Slot})";
-                return (new ChangeOutcome(change, what, [], [], Pokemon: record), null, []);
+                return (new ChangeOutcome(change, what, [], [], Pokemon: record), null, null);
             }
             default:
                 throw new NotSupportedException($"Unknown change {change.GetType().Name}.");
@@ -464,6 +468,7 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
         public string Save { get; } = save;
     }
 
-    static ChangesetResult Refused(string problem, Change? failed, IReadOnlyList<ChangeOutcome> outcomes, IReadOnlyList<BankPokemon> candidates) =>
-        new(outcomes, problem, failed, candidates, written: false);
+    static ChangesetResult Refused(string problem, Change? failed, IReadOnlyList<ChangeOutcome> outcomes,
+        IReadOnlyList<BankPokemon> candidates, IReadOnlyList<SaveSlot> copies) =>
+        new(outcomes, problem, failed, candidates, written: false, copies: copies);
 }

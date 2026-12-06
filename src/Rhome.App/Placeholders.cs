@@ -23,7 +23,8 @@ public enum PlaceholderState
 }
 
 /// <summary>A placeholder's state, and what to tell the user about it.</summary>
-/// <param name="Now">For <see cref="PlaceholderState.Moved"/>: where in its save it is now.</param>
+/// <param name="Now">For <see cref="PlaceholderState.Moved"/>: where in its save it is now. When several Pokémon there
+/// have its IDs, the one still exactly as rhome wrote it, or null when that doesn't single one out.</param>
 public sealed record PlaceholderStatus(PlaceholderState State, string Text, SaveSlot? Now = null)
 {
     /// <summary>Its placeholder can be cleared, once the user confirms (<see cref="Placeholders.ClearQuestion"/>).</summary>
@@ -73,19 +74,35 @@ public static class Placeholders
                 continue;
 
             var name = SaveOf(bank, away) is { } known ? GameAndTrainer(known) : "its game";
-            if (At(save, away.Slot) is { } there && SameIds(there, written))
+            everything ??= [.. SaveContents.Party(save), .. SaveContents.Boxes(save)];
+            // Everything in the save with its IDs (issue #152: a clone or an older copy can sit there too).
+            var copies = everything.Where(s => Identity.SameIds(s.Pokemon, written)).ToList();
+            if (At(save, away.Slot) is { } there && Identity.SameIds(there, written))
             {
-                result[record.Id] = new PlaceholderStatus(PlaceholderState.Out, $"Still in {name}, {away.Slot}.");
+                var others = copies.Select(c => c.Where).Where(w => w != away.Slot).ToList();
+                result[record.Id] = new PlaceholderStatus(PlaceholderState.Out, others.Count == 0
+                    ? $"Still in {name}, {away.Slot}."
+                    : $"Still in {name}, {away.Slot}, but {Slots(others)} there also " +
+                      $"{(others.Count == 1 ? "holds a Pokémon" : "hold Pokémon")} with its personality value and trainer IDs, " +
+                      "so bringing one back asks which one it is.");
                 continue;
             }
 
-            everything ??= [.. SaveContents.Party(save), .. SaveContents.Boxes(save)];
             // Anything else in the save with its IDs may be it, so the placeholder isn't called stale.
-            if (everything.Find(s => SameIds(s.Pokemon, written)) is { } elsewhere)
+            if (copies.Count == 1)
                 result[record.Id] = new PlaceholderStatus(PlaceholderState.Moved,
-                    $"It's no longer in {away.Slot}, where it went, but {name}'s {elsewhere.Where} holds a Pokémon with its " +
+                    $"It's no longer in {away.Slot}, where it went, but {name}'s {copies[0].Where} holds a Pokémon with its " +
                     "personality value and trainer IDs: most likely it, moved in the game. Bring it back from there to " +
-                    "return it to its place in the bank.", elsewhere.Where);
+                    "return it to its place in the bank.", copies[0].Where);
+            else if (copies.Count > 1)
+            {
+                // Which one it is can't be told for sure. The one still exactly as rhome wrote it is the best lead to show.
+                var untouched = copies.Where(c => Identity.AsWritten(record, c.Pokemon)).ToList();
+                result[record.Id] = new PlaceholderStatus(PlaceholderState.Moved,
+                    $"It's no longer in {away.Slot}, where it went, but {name}'s {Slots(copies.Select(c => c.Where).ToList())} " +
+                    "hold Pokémon with its personality value and trainer IDs: most likely one of them is it, moved in the game. " +
+                    "Bringing one back asks which one it is.", untouched.Count == 1 ? untouched[0].Where : null);
+            }
             else
                 result[record.Id] = new PlaceholderStatus(PlaceholderState.LeftSave,
                     $"It's no longer in {name}: not in {away.Slot}, where it went, and nowhere else in that save either. " +
@@ -141,16 +158,20 @@ public static class Placeholders
     }
 
     /// <summary>"Emerald — Eve".</summary>
-    static string GameAndTrainer(BankSave save) => $"{EnglishNames.Game(save.Game)} — {save.Trainer.Name}";
+    internal static string GameAndTrainer(BankSave save) => $"{EnglishNames.Game(save.Game)} — {save.Trainer.Name}";
 
     static BankSave? SaveOf(Bank bank, CheckOut away) => bank.Saves.Find(s => s.Id == away.SaveId);
 
-    /// <summary>The same personality value and trainer IDs: the test the bank uses for a candidate (<see cref="Identity"/>).</summary>
-    static bool SameIds(PKM pk, PKM written) =>
-        pk.Species != 0 && pk.PID == written.PID && pk.TID16 == written.TID16 && pk.SID16 == written.SID16;
+    /// <summary>"box 1 slot 1", "party slot 2 and box 3 slot 7", "box 1 slot 1, box 1 slot 4 and box 2 slot 9".</summary>
+    internal static string Slots(IReadOnlyList<SaveSlot> slots) => slots.Count switch
+    {
+        0 => "",
+        1 => slots[0].ToString(),
+        _ => $"{string.Join(", ", slots.Take(slots.Count - 1))} and {slots[^1]}",
+    };
 
     /// <summary>The Pokémon in a slot, or null when it's empty or the save has no such slot.</summary>
-    static PKM? At(SaveFile save, SaveSlot slot)
+    internal static PKM? At(SaveFile save, SaveSlot slot)
     {
         if (slot.IsParty)
             return slot.Slot >= 1 && slot.Slot <= save.PartyCount ? save.GetPartySlotAtIndex(slot.Slot - 1) : null;
@@ -171,11 +192,18 @@ public sealed record ReturnChoice(Guid Id, string Label);
 /// </summary>
 /// <param name="Choices">The placeholders it may be coming back to, with where each one is.</param>
 /// <param name="InBank">The records in the bank that share its IDs, said in one line; null when there are none.</param>
-public sealed record ReturnQuestion(string Question, IReadOnlyList<ReturnChoice> Choices, string? InBank)
+/// <param name="Copies">When the save holds more than one Pokémon with these IDs and one of them was sent there from the
+/// bank (issue #152): which slots, what rhome knows about which one it sent, and that the other can still come in as a
+/// new Pokémon. Null otherwise.</param>
+public sealed record ReturnQuestion(string Question, IReadOnlyList<ReturnChoice> Choices, string? InBank, string? Copies = null)
 {
     public const string KeepAsNew = "Keep it as a new Pokémon";
 
-    public static ReturnQuestion For(Bank bank, IReadOnlyList<BankPokemon> candidates)
+    /// <param name="import">The import being asked about.</param>
+    /// <param name="save">Its save, as the changes before it leave it.</param>
+    /// <param name="copies">The save's other slots holding a Pokémon with the same IDs (<see cref="StageResult.Copies"/>).</param>
+    public static ReturnQuestion For(Bank bank, IReadOnlyList<BankPokemon> candidates, ImportChange? import = null,
+        SaveFile? save = null, IReadOnlyList<SaveSlot>? copies = null)
     {
         var choices = candidates
             .Where(c => !c.IsInBank)
@@ -197,7 +225,47 @@ public sealed record ReturnQuestion(string Question, IReadOnlyList<ReturnChoice>
             ? "This one has the same personality value and trainer IDs as a Pokémon already in the bank. Bring it in as a new Pokémon?"
             : "This might be a Pokémon coming back to the bank. Is it one of these? If it is, it goes back to its place " +
               "and keeps what the bank holds for it. If you aren't sure, keep it as a new Pokémon.";
-        return new ReturnQuestion(question, choices, others);
+        var copiesLine = import is not null && save is not null && copies is { Count: > 0 }
+            ? CopiesLine(bank, candidates, import, save, copies)
+            : null;
+        return new ReturnQuestion(question, choices, others, copiesLine);
+    }
+
+    /// <summary>
+    /// Issue #152: the save holds this one and other Pokémon with its IDs, and the bank sent one of them there. Says
+    /// where they all are, where rhome put it, and which one (if any) is still exactly as rhome wrote it: facts for the
+    /// user to decide with. rhome doesn't decide on them, because a clone is just as untouched, and the copy with the
+    /// progress is the one that changed.
+    /// </summary>
+    static string? CopiesLine(Bank bank, IReadOnlyList<BankPokemon> candidates, ImportChange import, SaveFile save,
+        IReadOnlyList<SaveSlot> copies)
+    {
+        var sent = candidates.Where(c => c.CheckedOut?.SaveId == import.SaveId).ToList();
+        if (sent.Count == 0)
+            return null;
+        var saveName = bank.Saves.Find(s => s.Id == import.SaveId) is { } known ? Placeholders.GameAndTrainer(known) : "This save";
+        var line = $"{saveName} holds {copies.Count + 1} Pokémon with these IDs: this one, in {import.From}, and " +
+                   $"{(copies.Count == 1 ? "the one" : "the ones")} in {Placeholders.Slots(copies)}. Only one of them can be " +
+                   "the Pokémon the bank sent there, and rhome can't tell which on its own.";
+        if (sent.Count == 1)
+        {
+            var record = sent[0];
+            line += $" rhome put {Name(record)} into {record.CheckedOut!.Slot}.";
+            var untouched = new[] { import.From }.Concat(copies)
+                .Where(s => Placeholders.At(save, s) is { } pk && Identity.AsWritten(record, pk))
+                .ToList();
+            if (untouched.Count == copies.Count + 1)
+                // A clone, or a copy made the same way: the same data, so the bank ends up the same either way.
+                line += $" {(untouched.Count == 2 ? "Both" : "All of them")} are still exactly as rhome wrote it, so the " +
+                        "bank gets the same data whichever one comes back.";
+            else if (untouched.Count == 1)
+                line += untouched[0] == import.From
+                    ? " This one is still exactly as rhome wrote it."
+                    : $" The one in {untouched[0]} is still exactly as rhome wrote it.";
+            else if (untouched.Count > 1)
+                line += $" The ones in {Placeholders.Slots(untouched)} are still exactly as rhome wrote it.";
+        }
+        return line + " Whichever one comes back, the other can still come into the bank as a new Pokémon.";
     }
 
     static string Name(BankPokemon pokemon) =>

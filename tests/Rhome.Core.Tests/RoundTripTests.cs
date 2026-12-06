@@ -125,8 +125,20 @@ public class RoundTripTests
         saveB.SetBoxSlotAtIndex(inB, indexB, EntityImportSettings.None);
         world.Save(b).Bytes = saveB.Write().ToArray();
 
-        // B → bank (recognized, not a new record) → A.
-        var back = Apply(world, Start.AddHours(2), b, new ImportChange(world.Id(b), slotInB));
+        // B → bank (recognized, not a new record) → A. When B already holds a Pokémon with its IDs (Emerald's fixture
+        // has a copy of Platinum's Kirlia), rhome can't tell which one it sent, so it asks (#152); the answer brings it back.
+        var import = new ImportChange(world.Id(b), slotInB);
+        var copies = Identity.CopiesOf(saveB, inB, slotInB);
+        if (copies.Count > 0)
+        {
+            var changeset = world.Changeset(b);
+            changeset.Add(import);
+            var asked = world.Runner.Preview(changeset, Start.AddHours(2));
+            Assert.Equal([record.Id], asked.Candidates.Select(c => c.Id));
+            Assert.Equal(copies, asked.Copies);
+            import = import with { How = ImportAs.Return(record.Id) };
+        }
+        var back = Apply(world, Start.AddHours(2), b, import);
         Assert.StartsWith("Return ", back.Outcomes[0].Description);
         Apply(world, Start.AddHours(3), a, new WithdrawChange(record.Id, world.Id(a), fromSlot));
         var home = AtIndex(Read(world.Save(a)), start);
