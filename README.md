@@ -78,7 +78,9 @@ Everything rhome keeps is in `Android/data/io.github.rdennings.rhome/files/` on 
 | `setup.json`, `saves.json` | the folders from setup and the saves found; safe to lose after a reinstall |
 | `sprites/` | sprites downloaded from PokeAPI; rhome fetches them again if they're gone |
 
-Android 11 and later hide `Android/data/` from most file managers. To copy everything to a computer: `adb pull /sdcard/Android/data/io.github.rdennings.rhome/files rhome-backup`.
+**Export your bank** from **About → Export bank** in My saves: the system picker saves it as one plain JSON file (the same format as `bank.json`) anywhere you like, a cloud drive included. **Import bank** reads one back. It checks the file first, asks before replacing your bank, and keeps the old one in `backups/bank/`. Export before switching devices or reinstalling.
+
+Android 11 and later hide `Android/data/` from most file managers. To copy everything, backups included, to a computer: `adb pull /sdcard/Android/data/io.github.rdennings.rhome/files rhome-backup`.
 
 ## Building
 
