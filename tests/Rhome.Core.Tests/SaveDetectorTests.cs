@@ -28,8 +28,17 @@ public class SaveDetectorTests
     }
 
     [Theory]
+    [InlineData(GameVersion.RD)]
+    [InlineData(GameVersion.C)]
     [InlineData(GameVersion.X)]
+    [InlineData(GameVersion.OR)]
+    [InlineData(GameVersion.SN)]
+    [InlineData(GameVersion.US)]
+    [InlineData(GameVersion.GP)]
     [InlineData(GameVersion.SW)]
+    [InlineData(GameVersion.BD)]
+    [InlineData(GameVersion.PLA)]
+    [InlineData(GameVersion.SL)]
     public void Other_games_are_not_supported_yet(GameVersion game)
     {
         Assert.False(SaveDetector.IsSupported(Blank(game)));
