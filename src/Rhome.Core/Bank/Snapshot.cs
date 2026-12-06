@@ -23,13 +23,26 @@ public sealed record Snapshot(string Format, byte[] Data, DateTimeOffset Capture
     }
 
     /// <summary>The Pokémon this snapshot holds, ready to write into a save of its own format.</summary>
-    public PKM ToPkm() => Format switch
+    /// <remarks>
+    /// The data is box data, so the party-only bytes start at PKHeX's defaults; the party stats are recalculated
+    /// before a withdraw writes it. Gen 3's held-mail ID is set here: 0 would mean the save's first letter (#134).
+    /// </remarks>
+    public PKM ToPkm()
     {
-        "PK3" => new PK3((byte[])Data.Clone()),
-        "PK4" => new PK4((byte[])Data.Clone()),
-        "PK5" => new PK5((byte[])Data.Clone()),
-        _ => throw new NotSupportedException($"rhome can't read {Format} snapshots yet."),
-    };
+        switch (Format)
+        {
+            case "PK3":
+                var pk3 = new PK3((byte[])Data.Clone());
+                Gen3Mail.ClearUnlessHoldingMail(pk3);
+                return pk3;
+            case "PK4":
+                return new PK4((byte[])Data.Clone());
+            case "PK5":
+                return new PK5((byte[])Data.Clone());
+            default:
+                throw new NotSupportedException($"rhome can't read {Format} snapshots yet.");
+        }
+    }
 
     // Records compare arrays by reference; compare the bytes instead.
     public bool Equals(Snapshot? other) =>

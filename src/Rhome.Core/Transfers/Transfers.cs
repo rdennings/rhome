@@ -396,6 +396,9 @@ public static class Transfers
                 $"Dropped the held item {EnglishNames.Item(ItemConverter.GetItemForFormat(item, pk.Context, EntityContext.Gen4))} (can't be held in {Names(save)})."));
             pk.HeldItem = 0;
         }
+        // The party-only data a withdraw writes into a party slot: PKHeX writes it verbatim (#134).
+        if (pk is PK3 pk3)
+            Gen3Mail.ClearUnlessHoldingMail(pk3);
         pk.ResetPartyStats();
         pk.RefreshChecksum();
         return ConversionResult<PKM>.Converted(pk, notes);
