@@ -88,6 +88,13 @@ public class RoundTripTests
 
     static PKM AtIndex(SaveFile save, int index) => save.GetBoxSlotAtIndex(index);
 
+    /// <summary>
+    /// The traveller as A's box holds it, read back from the file. A box doesn't store party-only data (Gen 3's
+    /// held-mail ID, the party stats), and since PKHeX 26.12 a verbatim write no longer changes the Pokémon passed
+    /// in to match (#134), so what leaves is what the box held, not the Pokémon written there.
+    /// </summary>
+    static PKM InBox(World world, string save, int index) => AtIndex(Read(world.Save(save)), index);
+
     static SaveFile Read(MemorySave save) => SaveDetector.Detect(save.Bytes)!.Save;
 
     [Theory]
@@ -99,9 +106,9 @@ public class RoundTripTests
         // Set up: the traveller in A's first empty box slot, as if A's game had put it there.
         var saveA = Read(world.Save(a));
         var start = saveA.NextOpenBoxSlot();
-        var original = Traveller(saveA, Read(world.Save(b)));
-        saveA.SetBoxSlotAtIndex(original, start, EntityImportSettings.None);
+        saveA.SetBoxSlotAtIndex(Traveller(saveA, Read(world.Save(b))), start, EntityImportSettings.None);
         world.Save(a).Bytes = saveA.Write().ToArray();
+        var original = InBox(world, a, start);
         var fromSlot = new SaveSlot(start / saveA.BoxSlotCount + 1, start % saveA.BoxSlotCount + 1);
 
         // A → bank → B.
@@ -148,6 +155,7 @@ public class RoundTripTests
             return; // it loses a move in B, and comes home with its newest moveset; the test above covers that
         saveA.SetBoxSlotAtIndex(original, start, EntityImportSettings.None);
         world.Save(a).Bytes = saveA.Write().ToArray();
+        original = InBox(world, a, start);
         var fromSlot = new SaveSlot(start / saveA.BoxSlotCount + 1, start % saveA.BoxSlotCount + 1);
 
         Apply(world, Start, a, new ImportChange(world.Id(a), fromSlot));
@@ -159,6 +167,41 @@ public class RoundTripTests
         var lost = PkmFields.Differences(AtIndex(Read(world.Save(a)), start), original)
             .Where(d => !d.StartsWith("Stat_", StringComparison.Ordinal)).ToList();
         Assert.Empty(lost);
+    }
+
+    public static TheoryData<string, string> Gen3Pairs()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var a in Senders.Where(a => Fixtures.Load(a) is SAV3))
+            foreach (var b in Receivers.Where(b => b != a))
+                data.Add(a, b);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Gen3Pairs))]
+    public void A_Gen_3_Pokemon_with_no_mail_comes_home_to_the_party_holding_no_letter(string a, string b)
+    {
+        // #134: the held-mail ID is party-only, so the box round trips above can't see it. This one ends in A's party,
+        // where the game reads it: -1 is no letter, 0 would be the save's first letter.
+        var world = new World(a, b);
+        var saveA = Read(world.Save(a));
+        var start = saveA.NextOpenBoxSlot();
+        var traveller = Traveller(saveA, Read(world.Save(b)));
+        Assert.False(SAV3.IsMail(traveller.HeldItem));
+        saveA.SetBoxSlotAtIndex(traveller, start, EntityImportSettings.None);
+        world.Save(a).Bytes = saveA.Write().ToArray();
+
+        Apply(world, Start, a, new ImportChange(world.Id(a), new SaveSlot(start / saveA.BoxSlotCount + 1, start % saveA.BoxSlotCount + 1)));
+        var record = Assert.Single(world.Bank.Pokemon);
+        Apply(world, Start.AddHours(1), b, new WithdrawChange(record.Id, world.Id(b)));
+        Apply(world, Start.AddHours(2), b, new ImportChange(world.Id(b), world.Bank.Pokemon[0].CheckedOut!.Slot));
+        var party = new SaveSlot(null, saveA.PartyCount + 1);
+        Apply(world, Start.AddHours(3), a, new WithdrawChange(record.Id, world.Id(a), party));
+
+        var home = (PK3)Read(world.Save(a)).GetPartySlotAtIndex(party.Slot - 1);
+        Assert.Equal(traveller.Species, home.Species);
+        Assert.Equal(Gen3Mail.None, home.HeldMailID);
     }
 
     [Fact]

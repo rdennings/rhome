@@ -4,7 +4,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="PKHeX.Core" Version="26.10.18" />
+    <PackageVersion Include="PKHeX.Core" Version="26.12.2" />
     <PackageVersion Include="System.CommandLine" Version="3.0.0" />
 
     <!-- Avalonia (src/Rhome.App, src/Rhome.Android): keep all versions in sync -->
