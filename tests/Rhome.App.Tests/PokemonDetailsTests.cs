@@ -38,10 +38,15 @@ public sealed class PokemonDetailsTests
 
     static string Fact(IEnumerable<Fact> facts, string label) => facts.Single(f => f.Label == label).Value;
 
-    /// <summary>Puts <paramref name="pk"/> in the save's first empty box slot.</summary>
+    /// <summary>
+    /// Puts <paramref name="pk"/> in the save's first empty box slot, with its checksum worked out as a game would.
+    /// (Since PKHeX 26.12 a write with <see cref="EntityImportSettings.None"/> is verbatim and leaves the checksum
+    /// alone; Gen 3 decides whether box data is still encrypted by its checksum, so a stale one reads back as garbage.)
+    /// </summary>
     static SaveSlot Place(SaveFile save, PKM pk)
     {
         var index = Enumerable.Range(0, save.SlotCount).First(i => save.GetBoxSlotAtIndex(i).Species == 0);
+        pk.RefreshChecksum();
         save.SetBoxSlotAtIndex(pk, index, EntityImportSettings.None);
         return new SaveSlot(index / save.BoxSlotCount + 1, index % save.BoxSlotCount + 1);
     }

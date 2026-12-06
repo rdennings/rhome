@@ -81,8 +81,9 @@ public static class Gen4To3
         NoteForm(pk4, notes);
 
         // Party-only byte: which of the save's letters it holds. The games use 0xFF for none; a 0 here would
-        // point a Pokémon in the party at the first letter (found by the native diff, PLAN.md §6.4).
-        pk3.HeldMailID = -1;
+        // point a Pokémon in the party at the first letter (found by the native diff, PLAN.md §6.4). Gen 4's mail
+        // has no Gen 3 counterpart, so it never holds a letter here.
+        pk3.HeldMailID = Gen3Mail.None;
         pk3.ResetPartyStats();
         pk3.RefreshChecksum();
         return ConversionResult<PK3>.Converted(pk3, notes);
