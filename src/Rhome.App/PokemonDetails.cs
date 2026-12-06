@@ -49,6 +49,9 @@ public sealed class PokemonDetails
     /// <summary>A caveat about the data shown, or null.</summary>
     public string? Note { get; init; }
 
+    /// <summary>For a bank Pokémon that's out in a game: "Currently in Emerald — Eve" (issue #51). Null otherwise.</summary>
+    public string? Away { get; init; }
+
     public required IReadOnlyList<Fact> Facts { get; init; }
 
     public required IReadOnlyList<StatLine> Stats { get; init; }
@@ -83,7 +86,8 @@ public sealed class PokemonDetails
         return record.CheckedOut is { } away
             ? Build(newest.ToPkm(), Transfers.GameOf(bank, newest), bank, record, saveName,
                 where: $"Out in {saveName(away.SaveId)}, {away.Slot}. Its place in the bank, {place}, is kept for it.",
-                note: $"Shown as it was when it left the bank on {Date(newest.CapturedAt)}. It may have changed in the game since.")
+                note: $"Shown as it was when it left the bank on {Date(newest.CapturedAt)}. It may have changed in the game since.",
+                away: Placeholders.Where(bank, record))
             : Build(newest.ToPkm(), Transfers.GameOf(bank, newest), bank, record, saveName,
                 where: $"In the bank, {place}.", note: null);
     }
@@ -112,7 +116,7 @@ public sealed class PokemonDetails
     }
 
     static PokemonDetails Build(PKM pk, GameVersion game, Bank bank, BankPokemon? record, Func<Guid, string> saveName,
-        string where, string? note)
+        string where, string? note, string? away = null)
     {
         var species = EnglishNames.Species(pk.Species);
         return new PokemonDetails
@@ -122,6 +126,7 @@ public sealed class PokemonDetails
             Sprite = SpriteRequest.Of(pk),
             Where = where,
             Note = note,
+            Away = away,
             Facts = FactsOf(pk),
             Stats = StatsOf(pk),
             Moves = [.. Enumerable.Range(0, 4)

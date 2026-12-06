@@ -79,6 +79,7 @@ public partial class TransferView : UserControl, IGoesBack, IDualScreen
         sheet.Left += () => Back?.Invoke();
         Root.Children.Add(sheet);
         Root.Children.Add(details);
+        Placeholder.Clear += ClearPlaceholder;
         Game = opened.Game;
         TitleText.Text = $"{SaveText.Title(opened.Game)} ↔ Bank";
         CopiesText.Text = opened.Game.HasSeveralCopies
@@ -200,6 +201,23 @@ public partial class TransferView : UserControl, IGoesBack, IDualScreen
         Problem(result.Refusal);
         if (result.Refusal is not null)
             AppLog.Write($"not moved: {result.Refusal}");
+        else if (pending.Outcomes[^1] is { Returned: true, Pokemon: { } back } outcome)
+        {
+            // Recognized coming back (issue #51): it goes to its placeholder's slot, so show that box.
+            AppLog.Write(outcome.Description);
+            bankBox = pending.Bank.Boxes.Position(back.Slot.Box);
+        }
+    }
+
+    /// <summary>Stages clearing a stale placeholder, which the user has just confirmed (issue #51).</summary>
+    void ClearPlaceholder(Guid id)
+    {
+        picked = null;
+        var before = pending!.Outcomes.Count;
+        Stage(new ClearPlaceholderChange(id));
+        if (pending.Outcomes.Count > before)
+            AppLog.Write(pending.Outcomes[^1].Description);
+        Redraw();
     }
 
     void Answer(ImportAs how)
@@ -275,13 +293,22 @@ public partial class TransferView : UserControl, IGoesBack, IDualScreen
         }
         SaveBoxCount.Text = $"{filled} / {save.BoxSlotCount}";
         BankGrid.Children.Clear();
+        // Placeholders of Pokémon out in this save: still there, moved in the game, or gone from it (issue #51).
+        var placeholders = Placeholders.InSave(bank, bank.Pokemon.Where(p => p.Slot.Box == box.Id || p.Id == PickedId), saveId, save);
+        var cleared = PendingView.ClearedInBank(pending);
         for (var i = 1; i <= BankBox.SlotCount; i++)
         {
             var slot = new BankSlot(box.Id, i);
             var pokemon = bank.At(slot);
-            var state = pokemon is { IsInBank: false } ? SlotState.Away : arrivingInBank.Contains(slot) ? SlotState.Arriving : SlotState.Normal;
-            BankGrid.Children.Add(SlotButton(new InBank(slot), pokemon is null ? null : BankFace(pokemon), state));
+            var state = pokemon is { IsInBank: false } ? SlotState.Away
+                : arrivingInBank.Contains(slot) ? SlotState.Arriving
+                : pokemon is null && cleared.Contains(slot) ? SlotState.Leaving
+                : SlotState.Normal;
+            BankGrid.Children.Add(SlotButton(new InBank(slot), pokemon is null ? null : BankFace(bank, pokemon, placeholders.GetValueOrDefault(pokemon.Id)), state));
         }
+        var holding = PickedId is { } id ? bank.Pokemon.Find(p => p.Id == id) : null;
+        Placeholder.Show(holding, holding is null ? null : placeholders.GetValueOrDefault(holding.Id),
+            holding is null ? "" : Placeholders.ClearQuestion(bank, holding));
 
         HintText.Text = picked is null
             ? "Tap a Pokémon, then tap where it goes, or drag it there. Nothing is written until Save."
@@ -311,25 +338,34 @@ public partial class TransferView : UserControl, IGoesBack, IDualScreen
         return SlotButton(new InSave(slot), pk is null ? null : SlotFace.For(SpriteRequest.Of(pk), Label(pk), Detail(pk), 10), state);
     }
 
-    /// <summary>An import that might be a Pokémon the bank knows: which one is it, or is it a new one?</summary>
+    /// <summary>
+    /// An import that might be a Pokémon coming back (issue #51): which placeholder is it, or is it a new one? rhome
+    /// never picks one itself.
+    /// </summary>
     void ShowChoice()
     {
-        var bank = pending!.Bank;
+        var question = ReturnQuestion.For(pending!.Bank, candidates);
         ChoicePanel.Children.Add(new TextBlock
         {
-            Text = "This might be a Pokémon that's already in the bank. Which one is it?",
+            Text = question.Question,
             TextWrapping = TextWrapping.Wrap,
             FontWeight = FontWeight.SemiBold,
         });
-        foreach (var candidate in candidates)
+        foreach (var choice in question.Choices)
         {
-            var where = candidate.CheckedOut is { } away ? $"out in {pending.SaveName(away.SaveId)}" : bank.Boxes.Describe(candidate.Slot);
-            var button = new Button { Content = $"{BankLabel(candidate)} Lv{candidate.Summary.Level}, {where}" };
-            var id = candidate.Id;
+            var button = new Button
+            {
+                Content = new TextBlock { Text = choice.Label, TextWrapping = TextWrapping.Wrap },
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+            };
+            var id = choice.Id;
             button.Click += (_, _) => Answer(ImportAs.Return(id));
             ChoicePanel.Children.Add(button);
         }
-        var asNew = new Button { Content = "A new one" };
+        if (question.InBank is { } inBank)
+            ChoicePanel.Children.Add(new TextBlock { Text = inBank, TextWrapping = TextWrapping.Wrap, FontSize = 12, Classes = { "muted" } });
+        var asNew = new Button { Content = ReturnQuestion.KeepAsNew, Margin = new Thickness(0, 0, 8, 0) };
         asNew.Click += (_, _) => Answer(ImportAs.New);
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => { asking = null; Redraw(); };
@@ -349,10 +385,17 @@ public partial class TransferView : UserControl, IGoesBack, IDualScreen
         _ => null,
     };
 
-    static Control BankFace(BankPokemon pokemon)
+    /// <summary>The ID of the bank Pokémon that's picked up, or null.</summary>
+    Guid? PickedId => picked is InBank b ? pending!.Bank.At(b.Slot)?.Id : null;
+
+    /// <summary>A bank slot's face. A placeholder says which game it's out in, marked when it has gone stale (issue #51).</summary>
+    static Control BankFace(Bank bank, BankPokemon pokemon, PlaceholderStatus? status)
     {
         var sprite = SpriteRequest.Of(pokemon);
-        return SlotFace.For(sprite, BankLabel(pokemon), SlotFace.Line(sprite.IsEgg, pokemon.Summary.Level, pokemon.Summary.Gender), 10);
+        var line = Placeholders.Game(bank, pokemon) is { } game
+            ? (status is { IsStale: true } ? "⚠ " : "") + game
+            : SlotFace.Line(sprite.IsEgg, pokemon.Summary.Level, pokemon.Summary.Gender);
+        return SlotFace.For(sprite, BankLabel(pokemon), line, 10);
     }
 
     /// <summary>The picked-up Pokémon's name, and where it is when it's a bank Pokémon that's out in a game.</summary>

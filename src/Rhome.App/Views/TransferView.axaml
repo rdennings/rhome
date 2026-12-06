@@ -31,6 +31,8 @@
             <Border x:Name="ChoiceCard" DockPanel.Dock="Top" Classes="card" Padding="12" Margin="0,0,0,10" IsVisible="False">
                 <StackPanel x:Name="ChoicePanel" Spacing="6" />
             </Border>
+            <!-- The picked-up placeholder, when it has left this save or moved in it: offers to clear a stale one (#51). -->
+            <views:PlaceholderNotice x:Name="Placeholder" DockPanel.Dock="Top" />
 
             <!-- On a two-screen device the last column goes to the bottom screen (#49): see SetDual. -->
             <Grid x:Name="Columns" ColumnDefinitions="*,10,*,10,210">

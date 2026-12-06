@@ -151,7 +151,7 @@ public partial class MainView : UserControl
 
     void ShowBank()
     {
-        var view = new BankView(pending!);
+        var view = new BankView(pending!, saves);
         view.Back += ShowSaves;
         Present(view);
     }

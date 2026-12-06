@@ -33,9 +33,13 @@ public static class PendingView
             var notes = o.Notes.Count + (o.Movesets is null ? 0 : 1);
             switch (o.Change)
             {
-                case ImportChange i when Find(bank, Imported(i)) is { } pokemon:
-                    return new PendingLine(Name(pokemon), $"{Place(pending, i.SaveId, i.From)} → Bank {BoxName(bank, pokemon.Slot)}",
+                case ImportChange i when Find(bank, Imported(o)) is { } pokemon:
+                    // A Pokémon coming back goes to its placeholder's slot, wherever it was dropped (issue #51).
+                    return new PendingLine(Name(pokemon), $"{Place(pending, i.SaveId, i.From)} → " +
+                        (o.Returned ? $"back to its place, Bank {BoxName(bank, pokemon.Slot)}" : $"Bank {BoxName(bank, pokemon.Slot)}"),
                         PendingDirection.IntoBank, notes);
+                case ClearPlaceholderChange when o.Pokemon is { } cleared:
+                    return new PendingLine(Name(cleared), $"Placeholder cleared · Bank {BoxName(bank, cleared.Slot)}", PendingDirection.InBank, notes);
                 case WithdrawChange w when Find(bank, w.PokemonId) is { } pokemon:
                     var to = pokemon.CheckedOut is { } away ? Place(pending, away.SaveId, away.Slot) : pending.SaveName(w.SaveId);
                     return new PendingLine(Name(pokemon), $"Bank {BoxName(bank, pokemon.Slot)} → {to}", PendingDirection.OutToGame, notes);
@@ -67,10 +71,16 @@ public static class PendingView
 
     /// <summary>The bank slots a pending import fills.</summary>
     public static IReadOnlySet<BankSlot> ArrivingInBank(PendingChanges pending) =>
-        pending.Outcomes.Select(o => o.Change).OfType<ImportChange>()
-            .Select(i => Find(pending.Bank, Imported(i))?.Slot).OfType<BankSlot>().ToHashSet();
+        pending.Outcomes.Where(o => o.Change is ImportChange)
+            .Select(o => Find(pending.Bank, Imported(o))?.Slot).OfType<BankSlot>().ToHashSet();
 
-    static Guid? Imported(ImportChange import) => import.How.ReturningTo ?? import.NewId;
+    /// <summary>The bank slots a pending clear of a placeholder empties, and nothing has filled since (issue #51).</summary>
+    public static IReadOnlySet<BankSlot> ClearedInBank(PendingChanges pending) =>
+        pending.Outcomes.Where(o => o.Change is ClearPlaceholderChange).Select(o => o.Pokemon?.Slot).OfType<BankSlot>()
+            .Where(s => pending.Bank.At(s) is null).ToHashSet();
+
+    /// <summary>The record an import made or returned to.</summary>
+    static Guid? Imported(ChangeOutcome outcome) => outcome.Pokemon?.Id;
 
     static BankPokemon? Find(Bank bank, Guid? id) => id is null ? null : bank.Pokemon.Find(p => p.Id == id);
 

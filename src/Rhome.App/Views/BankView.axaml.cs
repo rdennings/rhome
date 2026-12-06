@@ -16,6 +16,7 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
     readonly BottomPanel bottom = new();
     bool dual;
     readonly PendingChanges? pending;
+    readonly MySaves? saves;
     readonly PendingSheet? sheet;
     readonly PokemonSheet details = new();
     int openBox;
@@ -90,9 +91,12 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
         Problem(refusal);
     }
 
-    public BankView(PendingChanges pending) : this()
+    /// <param name="saves">My saves, to tell when a placeholder's save is gone (issue #51); null when it isn't known.</param>
+    public BankView(PendingChanges pending, MySaves? saves = null) : this()
     {
         this.pending = pending;
+        this.saves = saves;
+        Placeholder.Clear += ClearPlaceholder;
         sheet = new PendingSheet(pending, "bank: ");
         sheet.Changed += Settle;
         sheet.Left += () => Back?.Invoke();
@@ -128,6 +132,21 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
     }
 
     int Position => pending!.Bank.Boxes.Position(openBox);
+
+    /// <summary>Stages clearing a stale placeholder, which the user has just confirmed (issue #51).</summary>
+    void ClearPlaceholder(Guid id)
+    {
+        if (Stage(new ClearPlaceholderChange(id)))
+        {
+            AppLog.Write($"bank: {pending!.Outcomes[^1].Description}");
+            picked = null;
+        }
+        Redraw();
+    }
+
+    /// <summary>What rhome can tell about a placeholder from My saves: whether its save is still there.</summary>
+    PlaceholderStatus? StatusOf(Bank bank, BankPokemon pokemon) =>
+        saves is null || pokemon.IsInBank ? null : Placeholders.InMySaves(bank, pokemon, saves);
 
     /// <summary>Back to My saves; with unsaved changes it asks first. With a sheet open, it closes the sheet.</summary>
     public void GoBack()
@@ -198,10 +217,14 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
             : null;
         Selected.Show(shownDetails);
         bottom.Selected.Show(shownDetails);
+        var placeholder = picked is { } p ? bank.Pokemon.Find(x => x.Id == p) : null;
+        Placeholder.Show(placeholder, placeholder is null ? null : StatusOf(bank, placeholder),
+            placeholder is null ? "" : Placeholders.ClearQuestion(bank, placeholder));
 
         SlotGrid.Children.Clear();
+        var cleared = PendingView.ClearedInBank(pending);
         for (var slot = 1; slot <= BankBox.SlotCount; slot++)
-            SlotGrid.Children.Add(Slot(bank, new BankSlot(box.Id, slot), editable));
+            SlotGrid.Children.Add(Slot(bank, new BankSlot(box.Id, slot), editable, cleared));
 
         AddButton.IsEnabled = RenameButton.IsEnabled = editable;
         UpButton.IsEnabled = editable && Position > 1;
@@ -217,17 +240,21 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
         SaveButton.IsEnabled = UndoButton.IsEnabled = !pending.IsEmpty;
     }
 
-    Control Slot(Bank bank, BankSlot slot, bool editable)
+    Control Slot(Bank bank, BankSlot slot, bool editable, IReadOnlySet<BankSlot> cleared)
     {
         var pokemon = bank.At(slot);
         Control? face = null;
         if (pokemon is not null)
         {
             var sprite = SpriteRequest.Of(pokemon);
-            face = SlotFace.For(sprite, Label(pokemon), SlotFace.Line(sprite.IsEgg, pokemon.Summary.Level, pokemon.Summary.Gender), 10);
+            // A placeholder says which game it's out in (issue #51), marked when it has gone stale.
+            var line = Placeholders.Game(bank, pokemon) is { } game
+                ? (StatusOf(bank, pokemon) is { IsStale: true } ? "⚠ " : "") + game
+                : SlotFace.Line(sprite.IsEgg, pokemon.Summary.Level, pokemon.Summary.Gender);
+            face = SlotFace.For(sprite, Label(pokemon), line, 10);
         }
 
-        var state = pokemon is null ? SlotState.Normal
+        var state = pokemon is null ? cleared.Contains(slot) ? SlotState.Leaving : SlotState.Normal
             : pokemon.Id == picked ? SlotState.Picked
             : pokemon.IsInBank ? SlotState.Normal : SlotState.Away;
         var button = SlotFace.Button(face, state);

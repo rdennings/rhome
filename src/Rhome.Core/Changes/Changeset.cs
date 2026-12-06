@@ -33,6 +33,14 @@ public sealed record MoveBoxChange(int BoxId, int Position) : Change;
 public sealed record DeleteBoxChange(int BoxId) : Change;
 
 /// <summary>
+/// Clear a checked-out Pokémon's placeholder (issue #51): the bank forgets the record, snapshots and all, and its slot
+/// is free again. For a placeholder gone stale, when its save is gone or the Pokémon has left it; deciding that is the
+/// app's job, and the user's to confirm. Like every Save, applying it backs up the bank first, so the record stays
+/// recoverable from that backup. Touches no save.
+/// </summary>
+public sealed record ClearPlaceholderChange(Guid PokemonId) : Change;
+
+/// <summary>
 /// Pending changes (PLAN.md §1 lesson 2, §2 "Safety"): operations staged by the user and applied all at once
 /// on Save. Nothing touches the bank or a save until then. It also remembers the bytes of each save as the user
 /// saw them, so a save that changed in the meantime (the game was played) is refused instead of overwritten.
@@ -101,8 +109,12 @@ public sealed class Changeset
 /// e.g. "Kept in the bank with its Gen 4 data, …". Null when nothing was dropped, or when it isn't kept anywhere.</param>
 /// <param name="Movesets">For a withdraw into a game it has been in before with other moves: both movesets, so the
 /// user can pick (PLAN.md §5). Null when there's no choice to make.</param>
+/// <param name="Pokemon">For an import, a withdraw or a cleared placeholder: the bank record it's about, as the change
+/// left it (a cleared one is no longer in the bank). Null for the other changes.</param>
+/// <param name="Returned">For an import: it was a checked-out Pokémon coming back, merged into its record and returned to
+/// its placeholder's slot, rather than a new record.</param>
 public sealed record ChangeOutcome(Change Change, string Description, IReadOnlyList<ConversionNote> Notes, IReadOnlyList<string> Bookkeeping,
-    string? Kept = null, MovesetOptions? Movesets = null);
+    string? Kept = null, MovesetOptions? Movesets = null, BankPokemon? Pokemon = null, bool Returned = false);
 
 /// <summary>The outcome of previewing or applying a changeset.</summary>
 public sealed class ChangesetResult
@@ -201,7 +213,7 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
         var outcomes = new List<ChangeOutcome>();
         foreach (var change in changeset.Changes)
         {
-            var (outcome, problem, candidates) = Do(bank, open, change, now);
+            var (outcome, problem, candidates) = Do(bank, open, change, now, outcomes);
             if (problem is not null)
                 return Refused(problem, change, outcomes, candidates);
             outcomes.Add(outcome!);
@@ -297,8 +309,9 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
         return null;
     }
 
+    /// <param name="earlier">What the changes before this one did.</param>
     static (ChangeOutcome? Outcome, string? Problem, IReadOnlyList<BankPokemon> Candidates) Do(
-        Bank bank, Dictionary<Guid, OpenSave> open, Change change, DateTimeOffset now)
+        Bank bank, Dictionary<Guid, OpenSave> open, Change change, DateTimeOffset now, IReadOnlyList<ChangeOutcome> earlier)
     {
         switch (change)
         {
@@ -309,7 +322,7 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
                     return (null, result.Refusal, result.Candidates);
                 var what = $"{(result.Returned ? "Return" : "Import")} {Species(result.Pokemon)} from {Name(bank, i.SaveId)}, {i.From}, " +
                            $"to {bank.Boxes.Describe(result.Pokemon.Slot)}";
-                return (new ChangeOutcome(change, what, result.Notes, result.Bookkeeping), null, []);
+                return (new ChangeOutcome(change, what, result.Notes, result.Bookkeeping, Pokemon: result.Pokemon, Returned: result.Returned), null, []);
             }
             case WithdrawChange w:
             {
@@ -325,7 +338,7 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
                 var what = $"Withdraw {Species(result.Pokemon)} into {Name(bank, w.SaveId)}, {result.SaveSlot}";
                 return (new ChangeOutcome(change, what, result.Notes, result.Bookkeeping,
                     Kept(result.Notes, from, save.PKMType.Name),
-                    options?.LastInThisGame is null ? null : options), null, []);
+                    options?.LastInThisGame is null ? null : options, result.Pokemon), null, []);
             }
             case MoveInBankChange m:
             {
@@ -391,6 +404,20 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
                 }
                 bank.Boxes.Boxes.Remove(box);
                 return (Done(change, $"Delete box {box.Name}"), null, []);
+            }
+            case ClearPlaceholderChange c:
+            {
+                if (bank.Pokemon.Find(p => p.Id == c.PokemonId) is not { } record)
+                    return (null, $"The bank has no Pokémon {c.PokemonId}.", []);
+                if (record.CheckedOut is not { } away)
+                    return (null, $"{Species(record)} is in the bank, not out in a game, so it has no placeholder to clear.", []);
+                // Its placeholder is fresh: an earlier change sent it out. Undo that instead.
+                if (earlier.Any(o => o.Change is WithdrawChange w && w.PokemonId == record.Id))
+                    return (null, $"{Species(record)} goes out to {Name(bank, away.SaveId)} with a change that isn't saved yet: undo that change instead.", []);
+                bank.Pokemon.Remove(record);
+                var what = $"Clear the placeholder of {Species(record)} in {bank.Boxes.Describe(record.Slot)} " +
+                           $"(out in {Name(bank, away.SaveId)}, {away.Slot})";
+                return (new ChangeOutcome(change, what, [], [], Pokemon: record), null, []);
             }
             default:
                 throw new NotSupportedException($"Unknown change {change.GetType().Name}.");
