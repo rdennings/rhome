@@ -19,6 +19,8 @@
             <SolidColorBrush x:Key="RhomeOnAccent" Color="#04201A" />
             <SolidColorBrush x:Key="RhomeAccentSoft" Color="#0E2823" />
             <SolidColorBrush x:Key="RhomeAmber" Color="#E0B33A" />
+            <SolidColorBrush x:Key="RhomeStatRaised" Color="#D9534F" />
+            <SolidColorBrush x:Key="RhomeStatLowered" Color="#428BCA" />
             <SolidColorBrush x:Key="RhomeDashed" Color="#59606A" />
             <SolidColorBrush x:Key="RhomeScrim" Color="#000000" Opacity="0.6" />
 
