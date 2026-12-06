@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using PKHeX.Core;
 
@@ -18,6 +19,13 @@ namespace Rhome.Core;
 /// older copy look sound to the game; such a save doesn't come back byte for byte, so it's refused. What's left unseen
 /// is a change in bytes nothing covers (gaps between blocks, the GBA and Gen 5 games' older copy): PKHeX passes those
 /// through unchanged, so rhome never makes them worse.
+/// </para>
+/// <para>
+/// One change on a no-op write is expected and allowed: HeartGold and SoulSilver keep a "boxes changed" mask so the game
+/// saves only the boxes that changed, and PKHeX sets every box's bit on each write so the game's next save copies them
+/// all (issue #161). The game clears the mask when it saves, so every save fresh from the game comes back with that
+/// field and its block's checksum changed. That's accepted only when nothing else differs and the block's checksum
+/// matched its data before the write, so damage the checksum would have shown is still refused.
 /// </para>
 /// </remarks>
 public static class SaveIntegrity
@@ -71,7 +79,8 @@ public static class SaveIntegrity
             return "fails its own checksums, so it may be damaged, and the game may not load it.";
 
         // A no-op write must give the same bytes back (PLAN.md §6 item 2), or a real one would change more than intended.
-        if (!detected.Save.Write().Span.SequenceEqual(bytes))
+        var written = detected.Save.Write().Span;
+        if (!written.SequenceEqual(bytes) && !OnlyHgssBoxesChanged(detected.Save, bytes, written))
             return "doesn't come back byte for byte when it's written unchanged, so rhome can't write to it without changing something it shouldn't.";
 
         return null;
@@ -84,6 +93,56 @@ public static class SaveIntegrity
         SAV4 or SAV5 => DsSaveSize,
         _ => null,
     };
+
+    // HeartGold/SoulSilver's layout, from PKHeX's SAV4HGSS and SAV4: two copies (partitions) of the save, 0x40000 apart;
+    // each has its storage block at +0xF700, 0x12310 bytes long with a 0x10-byte footer that ends in a CRC-16 of the
+    // rest. The mask (FlagsBoxContentChanged, an Int32 with a bit for each of the 18 boxes) follows the boxes, at +0x12004.
+    const int HgssPartition = 0x40000;
+    const int HgssStorage = 0xF700;
+    const int HgssStorageChecked = 0x12300;
+    const int HgssStorageChecksum = 0x1230E;
+    const int HgssBoxesChanged = 0x12004;
+    const int HgssAllBoxesChanged = 0x3_FFFF;
+
+    /// <summary>
+    /// True when <paramref name="written"/> differs from <paramref name="bytes"/> only by PKHeX setting HGSS's "boxes
+    /// changed" mask, and the checksum that goes with it, in one copy whose storage block was sound to begin with.
+    /// </summary>
+    static bool OnlyHgssBoxesChanged(SaveFile save, ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> written)
+    {
+        if (save is not SAV4HGSS || written.Length != bytes.Length)
+            return false;
+
+        foreach (var partition in (ReadOnlySpan<int>)[0, HgssPartition])
+        {
+            var storage = partition + HgssStorage;
+            var mask = storage + HgssBoxesChanged;
+            var checksum = storage + HgssStorageChecksum;
+            if (!SameExcept(bytes, written, (mask, 4), (checksum, 2)))
+                continue;
+
+            return BinaryPrimitives.ReadInt32LittleEndian(written[mask..]) == HgssAllBoxesChanged
+                && ChecksumMatches(bytes, storage) && ChecksumMatches(written, storage);
+        }
+
+        return false;
+    }
+
+    static bool ChecksumMatches(ReadOnlySpan<byte> bytes, int storage) =>
+        Checksums.CRC16_CCITT(bytes.Slice(storage, HgssStorageChecked))
+        == BinaryPrimitives.ReadUInt16LittleEndian(bytes[(storage + HgssStorageChecksum)..]);
+
+    /// <summary>Whether the two are the same everywhere outside the two ranges (start, length).</summary>
+    static bool SameExcept(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, (int Start, int Length) first, (int Start, int Length) second)
+    {
+        for (var i = 0; i < a.Length; i++)
+        {
+            var allowed = (i >= first.Start && i < first.Start + first.Length) || (i >= second.Start && i < second.Start + second.Length);
+            if (!allowed && a[i] != b[i])
+                return false;
+        }
+        return true;
+    }
 
     static string Bytes(int count) => count.ToString("N0", CultureInfo.InvariantCulture) + " bytes";
 }

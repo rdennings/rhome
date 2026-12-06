@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json.Nodes;
 using PKHeX.Core;
@@ -182,6 +183,113 @@ public class RobustnessTests
         var save = SaveDetector.Detect(bytes)!.Save;
         ((IBoxDetailName)save).SetBoxName(0, "ZZ");
         return save.Write().ToArray();
+    }
+
+    // --- HeartGold/SoulSilver's "boxes changed" mask (issue #161) ---
+
+    // Each copy of the save (0x40000 apart) has its storage block at +0xF700: the mask is at +0x12004 and the block's
+    // CRC-16, over its first 0x12300 bytes, at +0x1230E.
+    const int HgssPartition = 0x40000;
+    const int HgssStorage = 0xF700;
+    const int HgssMask = HgssStorage + 0x12004;
+    const int HgssChecksum = HgssStorage + 0x1230E;
+
+    /// <summary>
+    /// The SoulSilver fixture as the game leaves it after its own save: the mask set to <paramref name="mask"/> in both
+    /// copies and their checksums matching. The fixture itself was written by PKHeX, so every bit is set in it. Made in
+    /// memory, never stored.
+    /// </summary>
+    static byte[] SoulSilverFromTheGame(int mask = 0)
+    {
+        var bytes = Fixtures.Bytes("soulsilver");
+        foreach (var partition in new[] { 0, HgssPartition })
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(partition + HgssMask), mask);
+            var crc = Checksums.CRC16_CCITT(bytes.AsSpan(partition + HgssStorage, 0x12300));
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(partition + HgssChecksum), crc);
+        }
+        return bytes;
+    }
+
+    [Fact]
+    public void The_SoulSilver_fixture_has_every_box_marked_changed_as_PKHeX_writes_it()
+    {
+        // Why the fixture never showed #161: only a save the game itself wrote last has the mask cleared.
+        var bytes = Fixtures.Bytes("soulsilver");
+        Assert.Equal(0x3_FFFF, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(HgssMask)));
+        Assert.Equal(0x3_FFFF, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(HgssPartition + HgssMask)));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0b101)]
+    [InlineData(0x2_0000)]
+    public void A_SoulSilver_save_fresh_from_the_game_may_be_written_to(int mask)
+    {
+        var bytes = SoulSilverFromTheGame(mask);
+
+        var (save, problem) = SaveIntegrity.Check(bytes);
+
+        Assert.Null(problem);
+        // Written unchanged, every box is marked changed again (so the game's next save copies them all) and only that
+        // field and its checksum differ, in one copy.
+        var written = save!.Save.Write().ToArray();
+        var differences = Enumerable.Range(0, bytes.Length).Where(i => bytes[i] != written[i]).ToList();
+        var partition = differences[0] >= HgssPartition ? HgssPartition : 0;
+        Assert.All(differences, i => Assert.True(
+            (i >= partition + HgssMask && i < partition + HgssMask + 4) || i is var c && c >= partition + HgssChecksum && c < partition + HgssChecksum + 2,
+            $"the no-op write changed 0x{i:X}"));
+        Assert.Equal(0x3_FFFF, BinaryPrimitives.ReadInt32LittleEndian(written.AsSpan(partition + HgssMask)));
+    }
+
+    [Fact]
+    public void A_SoulSilver_save_fresh_from_the_game_is_saved_with_a_change()
+    {
+        // Platinum's lead goes into the bank and on into SoulSilver, which the game saved last.
+        var world = new World("platinum-us", "soulsilver");
+        world.Save("soulsilver").Bytes = SoulSilverFromTheGame();
+        var id = Guid.NewGuid();
+        var changeset = world.Changeset("platinum-us", "soulsilver");
+        changeset.Add(new ImportChange(world.Id("platinum-us"), new SaveSlot(null, 1), NewId: id));
+        changeset.Add(new WithdrawChange(id, world.Id("soulsilver")));
+
+        var result = world.Runner.Apply(changeset, Monday);
+
+        Assert.True(result.Succeeded, result.Refusal);
+        Assert.Equal(1, world.Save("soulsilver").Writes);
+        var saved = world.Save("soulsilver").Bytes;
+        Assert.Null(SaveIntegrity.Check(saved).Problem);
+        Assert.Single(SaveContents.Boxes(SaveDetector.Detect(saved)!.Save)); // the fixture's boxes were empty
+        // The copy PKHeX wrote has every box marked changed, so the game's next save copies them all.
+        Assert.Contains(0x3_FFFF, new[] { HgssMask, HgssPartition + HgssMask }.Select(at => BinaryPrimitives.ReadInt32LittleEndian(saved.AsSpan(at))));
+    }
+
+    [Fact]
+    public void Damage_in_a_SoulSilver_save_fresh_from_the_game_is_still_refused()
+    {
+        var fresh = SoulSilverFromTheGame();
+
+        // A flipped bit in each copy's boxes, mask and checksum: in the copy the game reads it fails the checksum; in
+        // the other, PKHeX would write that copy's checksum anew, so it no longer comes back byte for byte.
+        foreach (var partition in new[] { 0, HgssPartition })
+        foreach (var offset in new[] { HgssStorage + 0x100, HgssMask, HgssMask + 3, HgssChecksum })
+        {
+            var bytes = fresh.ToArray();
+            bytes[partition + offset] ^= 1;
+            Assert.Matches("fails its own checksums|doesn't come back byte for byte", Refusal(bytes));
+        }
+
+        // The mask cleared without its checksum to match, in either copy.
+        foreach (var partition in new[] { 0, HgssPartition })
+        {
+            var stale = Fixtures.Bytes("soulsilver");
+            BinaryPrimitives.WriteInt32LittleEndian(stale.AsSpan(partition + HgssMask), 0);
+            Assert.Matches("fails its own checksums|doesn't come back byte for byte", Refusal(stale));
+        }
+
+        var damaged = fresh.ToArray();
+        damaged[HgssPartition + HgssStorage + 0x100] ^= 1;
+        AssertRefusedAndUntouched("soulsilver", damaged);
     }
 
     // --- A save changing on disk between reading it and Save ---
