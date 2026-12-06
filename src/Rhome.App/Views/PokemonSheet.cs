@@ -13,9 +13,6 @@ namespace Rhome.App.Views;
 /// </summary>
 public sealed class PokemonSheet : Border
 {
-    static readonly IBrush Raised = new SolidColorBrush(Color.FromRgb(0xD9, 0x53, 0x4F));
-    static readonly IBrush Lowered = new SolidColorBrush(Color.FromRgb(0x42, 0x8B, 0xCA));
-
     readonly TextBlock title = new() { FontSize = 22, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock subtitle = new() { FontSize = 15, Opacity = 0.85 };
     readonly TextBlock where = new() { FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
@@ -133,7 +130,7 @@ public sealed class PokemonSheet : Border
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             var name = new TextBlock { Text = stat.Nature switch { > 0 => stat.Name + " +", < 0 => stat.Name + " −", _ => stat.Name } };
             if (stat.Nature != 0)
-                name.Foreground = stat.Nature > 0 ? Raised : Lowered;
+                name.Foreground = stat.Nature > 0 ? Palette.StatRaised : Palette.StatLowered;
             grid.Children.Add(Cell(name, i + 1, 0));
             grid.Children.Add(Cell(Number(stat.Value, bold: true), i + 1, 2));
             grid.Children.Add(Cell(Number(stat.IV), i + 1, 4));
