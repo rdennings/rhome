@@ -11,6 +11,9 @@ sealed class MemorySave(byte[] bytes) : ISaveLocation
     public int Writes { get; private set; }
     public Exception? FailNextWrite { get; set; }
 
+    /// <summary>Runs after each write, e.g. to play an emulator saving another file in the meantime.</summary>
+    public Action? AfterWrite { get; set; }
+
     public byte[] Read() => Bytes.ToArray();
 
     public void WriteInPlace(ReadOnlySpan<byte> contents)
@@ -23,6 +26,7 @@ sealed class MemorySave(byte[] bytes) : ISaveLocation
         Assert.Equal(Bytes.Length, contents.Length);
         Bytes = contents.ToArray();
         Writes++;
+        AfterWrite?.Invoke();
     }
 }
 
@@ -45,7 +49,16 @@ sealed class MemoryBackups : IBackups
 {
     public List<(Guid Save, byte[] Bytes)> Saves { get; } = [];
     public List<byte[]> Banks { get; } = [];
-    public void KeepSave(Guid saveId, ReadOnlySpan<byte> contents, DateTimeOffset when) => Saves.Add((saveId, contents.ToArray()));
+
+    /// <summary>Runs after each save backup, e.g. to play an emulator saving the game while rhome is busy.</summary>
+    public Action? AfterKeepSave { get; set; }
+
+    public void KeepSave(Guid saveId, ReadOnlySpan<byte> contents, DateTimeOffset when)
+    {
+        Saves.Add((saveId, contents.ToArray()));
+        AfterKeepSave?.Invoke();
+    }
+
     public void KeepBank(ReadOnlySpan<byte> contents, DateTimeOffset when) => Banks.Add(contents.ToArray());
 }
 

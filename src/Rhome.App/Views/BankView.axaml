@@ -24,6 +24,9 @@
                 <TextBlock Text="Bank" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
             </DockPanel>
             <TextBlock x:Name="ProblemText" DockPanel.Dock="Top" Classes="problem" IsVisible="False" Margin="0,0,0,8" />
+            <!-- A damaged bank.json: offer its newest backup (#55). The text above says what restoring it means. -->
+            <Button x:Name="RestoreButton" DockPanel.Dock="Top" Classes="accent" Content="Restore that backup"
+                    HorizontalAlignment="Left" IsVisible="False" Margin="0,0,0,8" />
 
             <!-- On a two-screen device the last column goes to the bottom screen (#49): see SetDual. -->
             <Grid x:Name="Columns" ColumnDefinitions="1.25*,10,2.2*,10,210">

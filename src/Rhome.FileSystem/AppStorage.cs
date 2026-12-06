@@ -13,6 +13,7 @@ namespace Rhome.FileSystem;
 /// &lt;root&gt;/saves.json              the saves the last scan found, for the launch check
 /// &lt;root&gt;/backups/saves/&lt;id&gt;/     each save as it was before rhome wrote it
 /// &lt;root&gt;/backups/bank/            the bank as it was before each change
+/// &lt;root&gt;/backups/damaged/         bank files that couldn't be read, kept when a backup was restored over them (never cleared)
 /// &lt;root&gt;/sprites/&lt;commit&gt;/        sprites loaded from PokeAPI/sprites, kept for good (rhome never ships them)
 /// </code>
 /// </remarks>

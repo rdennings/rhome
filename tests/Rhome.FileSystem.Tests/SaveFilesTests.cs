@@ -73,6 +73,47 @@ public sealed class SaveFilesTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => new BackupFolder(folder, keep: 0));
     }
 
+    [Theory]
+    [InlineData("cut")]
+    [InlineData("padded")]
+    [InlineData("checksum")]
+    public void A_damaged_save_file_is_refused_and_left_alone(string damage)
+    {
+        // Issue #55: whatever is wrong with it, the file keeps its bytes and its time, and nothing is backed up.
+        var path = Copy("emerald", "Emerald.srm");
+        var original = File.ReadAllBytes(path);
+        var bytes = damage switch
+        {
+            "cut" => original[..^0x1000],
+            "padded" => [.. original, .. new byte[0x10]],
+            _ => original.Select((b, i) => i == 0x100 ? (byte)(b ^ 1) : b).ToArray(), // inside a checked block
+        };
+        File.WriteAllBytes(path, bytes);
+        var written = File.GetLastWriteTimeUtc(path);
+
+        var save = new SaveOnDisk(path);
+        var detected = SaveDetector.Detect(original)!;
+        var record = new BankSave(Guid.NewGuid(), detected.Game,
+            new TrainerInfo(detected.Trainer, detected.Save.TID16, detected.Save.SID16), "Emerald", null);
+        var store = new JsonBankStore(new FileOnDisk(Path.Combine(folder, "bank", "bank.json")));
+        store.Save(new Bank { Saves = [record] });
+        var bank = File.ReadAllBytes(Path.Combine(folder, "bank", "bank.json"));
+        var backups = new BackupFolder(Path.Combine(folder, "backups"));
+        var runner = new ChangesetRunner(store, id => id == record.Id ? save : null, backups);
+        var changeset = new Changeset();
+        changeset.Opened(record.Id, save.Read());
+        changeset.Add(new ImportChange(record.Id, new SaveSlot(1, 1)));
+
+        var result = runner.Apply(changeset, Monday);
+
+        Assert.False(result.Written);
+        Assert.EndsWith("Nothing was written.", result.Refusal, StringComparison.Ordinal);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(path));
+        Assert.Equal(bank, File.ReadAllBytes(Path.Combine(folder, "bank", "bank.json")));
+        Assert.False(Directory.Exists(backups.Root));
+    }
+
     [Fact]
     public void A_changeset_moves_a_Pokemon_between_two_save_files_on_disk()
     {

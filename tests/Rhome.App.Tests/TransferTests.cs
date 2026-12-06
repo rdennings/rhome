@@ -141,6 +141,24 @@ public sealed class TransferTests : IDisposable
     }
 
     [Fact]
+    public async Task A_damaged_save_is_refused_when_it_is_opened_and_left_alone()
+    {
+        // Issue #55: refused with the reason before any change is staged, and never written.
+        var pending = await Start();
+        var damaged = Fixture("platinum-us").Select((b, i) => i == 0x100 ? (byte)(b ^ 1) : b).ToArray();
+        File.WriteAllBytes(PlatinumPath, damaged);
+        File.SetLastWriteTimeUtc(PlatinumPath, DateTime.UtcNow.AddMinutes(5));
+
+        var opened = Opened(GameVersion.Pt);
+        var ex = Assert.Throws<InvalidOperationException>(() => pending.Open(opened));
+
+        Assert.Equal($"Platinum ({opened.Save.Trainer}) fails its own checksums, so it may be damaged, and the game may not load it. " +
+                     "rhome won't move Pokémon in or out of it.", ex.Message);
+        Assert.Equal(damaged, File.ReadAllBytes(PlatinumPath));
+        Assert.True(pending.IsEmpty);
+    }
+
+    [Fact]
     public async Task Two_bank_saves_with_the_same_game_and_trainer_cant_be_told_apart()
     {
         var pending = await Start();

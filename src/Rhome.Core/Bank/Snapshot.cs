@@ -15,6 +15,13 @@ public sealed record Snapshot(string Format, byte[] Data, DateTimeOffset Capture
     /// <summary>The formats a snapshot can be turned back into a Pokémon from today.</summary>
     public static IReadOnlyList<string> KnownFormats { get; } = ["PK3", "PK4", "PK5"];
 
+    static readonly Dictionary<string, int> StoredSizes = new()
+    {
+        ["PK3"] = new PK3().SIZE_STORED,
+        ["PK4"] = new PK4().SIZE_STORED,
+        ["PK5"] = new PK5().SIZE_STORED,
+    };
+
     public static Snapshot Of(PKM pk, Guid? fromSave, DateTimeOffset capturedAt)
     {
         var data = new byte[pk.SIZE_STORED];
@@ -30,6 +37,20 @@ public sealed record Snapshot(string Format, byte[] Data, DateTimeOffset Capture
         "PK5" => new PK5((byte[])Data.Clone()),
         _ => throw new NotSupportedException($"rhome can't read {Format} snapshots yet."),
     };
+
+    /// <summary>
+    /// Why this snapshot can't be trusted, or null when it can: a format rhome doesn't know, the wrong length, or data
+    /// that fails the Pokémon's own checksum (issue #55). rhome only keeps snapshots whose checksum is valid, so a bad
+    /// one was damaged after it was written; withdrawing it would bake the damage into a game.
+    /// </summary>
+    public string? Problem()
+    {
+        if (!StoredSizes.TryGetValue(Format, out var size))
+            return $"is in a format rhome doesn't know ({Format})";
+        if (Data.Length != size)
+            return $"is {Data.Length} bytes, not the {size} a {Format} holds";
+        return ToPkm().ChecksumValid ? null : "fails its checksum";
+    }
 
     // Records compare arrays by reference; compare the bytes instead.
     public bool Equals(Snapshot? other) =>

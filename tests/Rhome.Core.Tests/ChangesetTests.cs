@@ -168,7 +168,8 @@ public class ChangesetTests
             var result = world.Runner.Apply(changeset, Monday);
 
             Assert.False(result.Succeeded);
-            Assert.Contains("isn't a save rhome recognizes", result.Refusal);
+            Assert.Matches("isn't a save rhome recognizes|isn't the size of a Pokémon save", result.Refusal);
+            Assert.EndsWith("Nothing was written.", result.Refusal, StringComparison.Ordinal);
             Assert.Equal(0, world.Save(fixture).Writes);
             Assert.Empty(world.Backups.Saves);
         }
