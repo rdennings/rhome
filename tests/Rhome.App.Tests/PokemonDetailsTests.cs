@@ -195,4 +195,28 @@ public sealed class PokemonDetailsTests
             new SaveSlot(index / platinum.BoxSlotCount + 1, index % platinum.BoxSlotCount + 1), "Platinum", Name));
         Assert.Null(PokemonDetails.ForSave(bank, platinum, platinumId, new SaveSlot(null, platinum.PartyCount + 1), "Platinum", Name));
     }
+
+    [Fact]
+    public void With_a_copy_in_the_same_game_the_details_say_bringing_it_back_asks_which_one_it_is()
+    {
+        // Issue #152: Emerald's box 1 slot 1 holds a copy of this Kirlia (the same personality value and trainer IDs).
+        var record = WithdrawnToEmerald(out var slot);
+        Assert.Equal(new SaveSlot(1, 2), slot);
+        var box = SaveContents.BoxName(emerald, 1);
+
+        // The one in the slot it went into is shown with what the bank holds, as its placeholder counts it…
+        var sent = InSave(emerald, emeraldId, slot);
+        Assert.Equal($"In Emerald (TEST), {box} slot 2. It's out from the bank, where Box 1 slot 1 is kept for it. But this " +
+                     "game's box 1 slot 1 also holds a Pokémon with its personality value and trainer IDs, so bringing it back " +
+                     "asks which one it is.", sent.Where);
+        Assert.NotEmpty(sent.Visits);
+
+        // …and the other one isn't claimed for the bank.
+        var copy = InSave(emerald, emeraldId, new SaveSlot(1, 1));
+        Assert.Equal($"In Emerald (TEST), {box} slot 1. It may be the Pokémon the bank sent here, into box 1 slot 2, but this " +
+                     "game's box 1 slot 2 also holds a Pokémon with its personality value and trainer IDs, so rhome can't tell which.",
+            copy.Where);
+        Assert.Empty(copy.Visits);
+        Assert.False(record.IsInBank);
+    }
 }
