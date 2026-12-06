@@ -27,6 +27,7 @@ public sealed record StageResult(string? Refusal, IReadOnlyList<BankPokemon> Can
 /// </remarks>
 public sealed class PendingChanges
 {
+    readonly AppStorage storage;
     readonly IBankStore store;
     readonly ChangesetRunner runner;
     readonly Dictionary<Guid, OpenSave> open = [];
@@ -38,6 +39,7 @@ public sealed class PendingChanges
 
     public PendingChanges(AppStorage storage)
     {
+        this.storage = storage;
         store = new WithNewSaves(storage.Bank, this);
         runner = new ChangesetRunner(store, id => open.GetValueOrDefault(id)?.Location, storage.Backups);
         Bank = Load();
@@ -49,6 +51,7 @@ public sealed class PendingChanges
     Bank Load()
     {
         LoadProblem = null;
+        Restorable = null;
         try
         {
             return store.Load();
@@ -57,7 +60,62 @@ public sealed class PendingChanges
         {
             // Never write over a bank rhome can't read: it may hold the only copy of someone's Pokémon.
             LoadProblem = $"bank.json couldn't be read, so the bank can't be changed until it's fixed or restored from a backup: {ex.Message}";
+            // Only a file that was read and found damaged is worth replacing; one that couldn't be read at all may be fine.
+            if (ex is BankFormatException)
+                Restorable = NewestBackup();
+            if (Restorable is not null)
+                LoadProblem += " Open the bank to restore its newest backup.";
             return new Bank();
+        }
+    }
+
+    /// <summary>
+    /// When the stored bank is damaged: its newest backup that reads, which <see cref="RestoreBackup"/> puts back (issue
+    /// #55). Null when the bank reads, or no backup does.
+    /// </summary>
+    public BankBackup? Restorable { get; private set; }
+
+    /// <summary>What restoring <see cref="Restorable"/> means, for the screen to show next to the button; null when there's nothing to restore.</summary>
+    public string? RestoreOffer => Restorable is not { } backup ? null :
+        $"The newest backup that reads is from {backup.Taken.ToLocalTime():g}" +
+        (backup.Skipped == 0 ? "" : $" ({backup.Skipped} newer {(backup.Skipped == 1 ? "one doesn't" : "ones don't")} read either)") +
+        ". It's the bank as it was just before the Save made then, so what that Save and any later ones changed isn't in it: " +
+        "Pokémon they put in the bank are missing, and Pokémon they sent into a game show as still in the bank. " +
+        "The damaged bank.json is kept in backups/damaged.";
+
+    /// <summary>
+    /// Puts <see cref="Restorable"/> in place of the damaged bank, keeping the damaged file, and reads the bank again.
+    /// Returns why it couldn't, or null when the bank was restored.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There's no backup to restore.</exception>
+    public string? RestoreBackup(DateTimeOffset now)
+    {
+        if (Restorable is not { } backup)
+            throw new InvalidOperationException("There's no bank backup to restore.");
+        try
+        {
+            BankRestore.Restore(storage, backup, now);
+            Bank = store.Load();
+        }
+        catch (Exception ex) when (ex is BankFormatException or IOException or UnauthorizedAccessException)
+        {
+            Restorable = NewestBackup();
+            return $"The backup couldn't be restored: {ex.Message}";
+        }
+        LoadProblem = null;
+        Restorable = null;
+        return null;
+    }
+
+    BankBackup? NewestBackup()
+    {
+        try
+        {
+            return BankRestore.NewestReadable(storage.Backups);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 
@@ -116,6 +174,9 @@ public sealed class PendingChanges
         if (changeset.Saves.Contains(record.Id) && changeset.SeenHash(record.Id) != SaveHash.Of(opened.Bytes))
             throw new InvalidOperationException($"{title} changed on disk while changes to it were pending (was the game saved?). " +
                                                 "Discard the pending changes, then open it again.");
+        // Refuse a damaged save now, with the reason, rather than at the first change (issue #55).
+        if (SaveIntegrity.Check(opened.Bytes).Problem is { } damaged)
+            throw new InvalidOperationException($"{title} {damaged} rhome won't move Pokémon in or out of it.");
 
         open[record.Id] = new OpenSave(location, detected.Save, title);
         changeset.Opened(record.Id, opened.Bytes);

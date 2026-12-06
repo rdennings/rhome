@@ -103,9 +103,28 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
         if (pending.LoadProblem is { } problem)
         {
             AppLog.Write(problem);
-            Problem(problem);
+            Problem(pending.RestoreOffer is { } offer ? $"{problem}\n\n{offer}" : problem);
+            RestoreButton.IsVisible = pending.Restorable is not null;
         }
+        RestoreButton.Click += (_, _) => Restore();
         Redraw();
+    }
+
+    /// <summary>Puts the bank's newest backup in place of the damaged bank.json (issue #55).</summary>
+    void Restore()
+    {
+        var path = pending!.Restorable?.Path;
+        var refusal = pending.RestoreBackup(DateTimeOffset.Now);
+        if (refusal is not null)
+        {
+            AppLog.Write($"bank: {refusal}");
+            Problem(refusal);
+            RestoreButton.IsVisible = pending.Restorable is not null;
+            return;
+        }
+        AppLog.Write($"bank: restored the backup {path}; the damaged bank.json is kept in backups/damaged");
+        RestoreButton.IsVisible = false;
+        Settle();
     }
 
     int Position => pending!.Bank.Boxes.Position(openBox);

@@ -63,12 +63,15 @@ public static class BankJson
             {
                 document = json.RootElement.Deserialize(BankJsonContext.Default.BankDocument);
             }
-            catch (JsonException e)
+            catch (Exception e) when (e is JsonException or InvalidOperationException) // the latter: text that isn't UTF-8
             {
                 throw new BankFormatException($"The bank file is damaged: {e.Message}", e);
             }
             if (document is null)
                 throw new BankFormatException("The bank file is empty.");
+            // A list whose name is missing or misspelt comes back null, not empty (issue #55).
+            if (document.Boxes.Boxes is null || document.Pokemon.Any(p => p.Snapshots is null))
+                throw new BankFormatException("The bank file is damaged: a list of boxes or snapshots is missing.");
 
             var bank = new Bank { Boxes = document.Boxes, Saves = document.Saves, Pokemon = document.Pokemon };
             var problems = bank.Problems();
@@ -83,7 +86,7 @@ public static class BankJson
         if (root.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("format", out var format)
             || format.ValueKind != JsonValueKind.String
-            || format.GetString() != FormatName)
+            || !format.ValueEquals(FormatName)) // unlike GetString, never throws on damaged text
             throw new BankFormatException("This isn't a bank file.");
 
         if (!root.TryGetProperty("version", out var versionElement)

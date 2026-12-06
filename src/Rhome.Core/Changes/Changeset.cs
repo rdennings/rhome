@@ -157,8 +157,8 @@ public sealed class ChangesetResult
 }
 
 /// <summary>
-/// The changeset was valid and everything was built, but writing a file failed. The saves already written were
-/// put back; the bank is as it was. Backups taken before the write are kept.
+/// The changeset was valid and everything was built, but writing a file failed, or a save changed on disk just before
+/// its write. The saves already written were put back; the bank is as it was. Backups taken before the write are kept.
 /// </summary>
 public sealed class ChangesetWriteException(string message, Exception inner) : Exception(message, inner);
 
@@ -167,11 +167,11 @@ public sealed class ChangesetWriteException(string message, Exception inner) : E
 /// </summary>
 /// <remarks>
 /// Applying is all or nothing. Every save is read again and refused if it changed since it was opened, or isn't
-/// a valid save rhome can work with (unknown, cut short, failing its checksums). Then every change runs in
-/// memory, and every result is checked: each new save must read back as the same game with valid checksums and
-/// the same size, and the bank must pass its own rules. Only then are the backups made (each save, and the bank),
-/// the saves overwritten in place, and the bank written last. If a write fails, the saves written so far are put
-/// back.
+/// a valid save rhome can work with (<see cref="SaveIntegrity"/>: unknown, cut short, padded, failing its checksums).
+/// Then every change runs in memory, and every result is checked: each new save must read back as the same game with
+/// valid checksums and the same size, and the bank must pass its own rules. Only then are the backups made (each save,
+/// and the bank), the saves overwritten in place, and the bank written last. Each save is read once more right before
+/// its write, and the Save stops if it changed. If a write fails or stops, the saves written so far are put back.
 /// </remarks>
 public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocation?> saves, IBackups backups)
 {
@@ -232,6 +232,9 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
         {
             foreach (var (save, bytes) in newSaves)
             {
+                // Read once more right before writing: an emulator may have saved the game since it was opened (issue #55).
+                if (!save.Location.Read().AsSpan().SequenceEqual(save.Original))
+                    throw new SaveChangedException(Name(bank, save.Id));
                 save.Location.WriteInPlace(bytes);
                 written.Add(save);
             }
@@ -251,9 +254,12 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
                     notRestored.Add(Name(bank, save.Id));
                 }
             }
+            var why = e is SaveChangedException changed
+                ? $"{changed.Save} changed on disk just before rhome wrote to it (was the game saved just now?), so the Save stopped"
+                : $"Writing failed ({e.Message})";
             var message = notRestored.Count == 0
-                ? $"Writing failed ({e.Message}). Nothing was changed: the saves written so far were put back."
-                : $"Writing failed ({e.Message}), and {string.Join(", ", notRestored)} couldn't be put back. Restore it from its backup.";
+                ? $"{why}. Nothing was changed: the saves written so far were put back."
+                : $"{why}, and {string.Join(", ", notRestored)} couldn't be put back. Restore it from its backup.";
             throw new ChangesetWriteException(message, e);
         }
 
@@ -272,13 +278,9 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
         if (SaveHash.Of(bytes) != changeset.SeenHash(id))
             return (null, $"{name} changed since it was opened (was the game saved in the meantime?). Open it again; nothing was written.");
 
-        var detected = SaveDetector.Detect(bytes);
+        var (detected, problem) = SaveIntegrity.Check(bytes);
         if (detected is null)
-            return (null, $"{name} isn't a save rhome recognizes any more: it may be damaged or cut short. Nothing was written.");
-        if (!detected.IsSupported)
-            return (null, $"{name} is a Gen {detected.Generation} save; rhome only works with the GBA and DS games so far.");
-        if (!detected.Save.ChecksumsValid)
-            return (null, $"{name} fails its own checksums, so the game may treat it as damaged. rhome won't write to it.");
+            return (null, $"{name} {problem} Nothing was written.");
         return (new OpenSave(id, location, bytes, detected.Save), "");
     }
 
@@ -428,6 +430,12 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
     static string Plural(int n, string what) => n == 1 ? $"1 {what}" : $"{n} {what}";
 
     static string Name(Bank bank, Guid id) => bank.Saves.Find(s => s.Id == id)?.DisplayName ?? $"save {id}";
+
+    /// <summary>A save changed on disk between opening it and writing it: the Save stops there.</summary>
+    sealed class SaveChangedException(string save) : Exception($"{save} changed on disk.")
+    {
+        public string Save { get; } = save;
+    }
 
     static ChangesetResult Refused(string problem, Change? failed, IReadOnlyList<ChangeOutcome> outcomes, IReadOnlyList<BankPokemon> candidates) =>
         new(outcomes, problem, failed, candidates, written: false);

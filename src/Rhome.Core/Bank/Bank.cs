@@ -39,7 +39,8 @@ public sealed class Bank
 
     /// <summary>
     /// Checks the rules the types alone can't: unique IDs, slots in boxes that exist and aren't shared, one
-    /// snapshot per format, and check-outs that point at a known save. Returns every problem found.
+    /// snapshot per format, snapshots that pass their own checks (<see cref="Snapshot.Problem"/>), and check-outs
+    /// that point at a known save. Returns every problem found.
     /// </summary>
     public IReadOnlyList<string> Problems()
     {
@@ -67,6 +68,9 @@ public sealed class Bank
                 problems.Add($"Pokémon {pokemon.Id} has no snapshot");
             foreach (var format in Duplicates(pokemon.Snapshots.Select(s => s.Format)))
                 problems.Add($"Pokémon {pokemon.Id} has more than one {format} snapshot");
+            foreach (var snapshot in pokemon.Snapshots)
+                if (snapshot.Problem() is { } damaged)
+                    problems.Add($"Pokémon {pokemon.Id}'s {snapshot.Format} snapshot {damaged}");
 
             if (pokemon.CheckedOut is { } checkedOut && !saveIds.Contains(checkedOut.SaveId))
                 problems.Add($"Pokémon {pokemon.Id} is checked out to save {checkedOut.SaveId}, which the bank doesn't know");
