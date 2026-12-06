@@ -18,6 +18,7 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
     readonly PendingChanges? pending;
     readonly PendingSheet? sheet;
     readonly PokemonSheet details = new();
+    readonly LivingDexSheet dex = new();
     int openBox;
     Guid? picked;
 
@@ -98,6 +99,9 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
         sheet.Left += () => Back?.Invoke();
         Root.Children.Add(sheet);
         Root.Children.Add(details);
+        Root.Children.Add(dex);
+        DexButton.Click += (_, _) => dex.Show(pending.Bank, pending.SaveName);
+        dex.ShowInBank += ShowInBank;
         openBox = pending.Bank.Boxes.Boxes[0].Id;
         NameBox.Text = pending.Bank.Boxes.Boxes[0].Name;
         if (pending.LoadProblem is { } problem)
@@ -132,7 +136,9 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
     /// <summary>Back to My saves; with unsaved changes it asks first. With a sheet open, it closes the sheet.</summary>
     public void GoBack()
     {
-        if (details.IsVisible)
+        if (dex.IsVisible)
+            dex.Hide();
+        else if (details.IsVisible)
             details.Hide();
         else if (sheet is { IsVisible: true })
             sheet.Hide();
@@ -248,6 +254,18 @@ public partial class BankView : UserControl, IGoesBack, IDualScreen
                 Stage(new MoveInBankChange(id, slot));
             picked = null;
         }
+        Redraw();
+    }
+
+    /// <summary>From the living dex (issue #52): opens the Pokémon's box with it picked up, as if tapped there.</summary>
+    void ShowInBank(Guid id)
+    {
+        if (pending!.Bank.Pokemon.Find(p => p.Id == id) is not { } pokemon || pending.Bank.Boxes.Box(pokemon.Slot.Box) is not { } box)
+            return;
+        openBox = box.Id;
+        NameBox.Text = box.Name;
+        picked = id;
+        dex.Hide();
         Redraw();
     }
 

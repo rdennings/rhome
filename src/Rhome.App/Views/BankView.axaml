@@ -21,6 +21,8 @@
                 <Border x:Name="PendingPill" DockPanel.Dock="Right" Classes="pill" VerticalAlignment="Center" Margin="8,0,0,0">
                     <TextBlock x:Name="PendingCount" />
                 </Border>
+                <!-- Every species owned, and every copy of one (#52) -->
+                <Button x:Name="DexButton" DockPanel.Dock="Right" Content="Living dex" Margin="8,0,0,0" />
                 <TextBlock Text="Bank" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
             </DockPanel>
             <TextBlock x:Name="ProblemText" DockPanel.Dock="Top" Classes="problem" IsVisible="False" Margin="0,0,0,8" />
