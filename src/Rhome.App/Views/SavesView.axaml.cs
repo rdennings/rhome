@@ -93,6 +93,11 @@ public partial class SavesView : UserControl, IDualScreen
                      $"{changed} changed, {gone} gone, {unreachable.Count} folders not reached");
         foreach (var file in result.In(SaveChange.Changed))
             AppLog.Write($"read again: {file.Entry.RelativePath} in {file.Where.Name}");
+        foreach (var file in result.In(SaveChange.CheckedForDamage))
+            AppLog.Write($"read once to check for damage: {file.Entry.RelativePath} in {file.Where.Name}");
+        var read = result.In(SaveChange.Changed).Concat(result.In(SaveChange.CheckedForDamage));
+        foreach (var file in read.Where(f => f.Save is { IsDamaged: true }))
+            AppLog.Write(SaveText.Damaged(file));
         foreach (var problem in result.Problems)
             AppLog.Write(problem);
 
@@ -108,6 +113,8 @@ public partial class SavesView : UserControl, IDualScreen
         foreach (var folder in result.Folders)
             AppLog.Write($"scanned {folder.Folder.Access.DisplayName}: {folder.State}, {folder.Files} files, " +
                          $"{folder.Saves} saves, {folder.Took.TotalMilliseconds:0} ms{(folder.Error is null ? "" : ": " + folder.Error)}");
+        foreach (var file in result.Games.SelectMany(g => g.Copies).Where(f => f.Save is { IsDamaged: true }))
+            AppLog.Write(SaveText.Damaged(file));
         foreach (var problem in result.Problems)
             AppLog.Write(problem);
 
@@ -148,6 +155,13 @@ public partial class SavesView : UserControl, IDualScreen
             var item = new StackPanel { Tag = g };
             item.Children.Add(new TextBlock { Text = SaveText.Title(g), FontWeight = FontWeight.SemiBold });
             item.Children.Add(new TextBlock { Text = SaveText.Detail(g), TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75 });
+            if (SaveText.Damaged(g) is { } damaged)
+            {
+                // Amber, like the other warnings; tapping it says why it doesn't open (MySaves.Open).
+                var warning = new TextBlock { Text = damaged, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+                warning.Classes.Add("problem");
+                item.Children.Add(warning);
+            }
             return item;
         }).ToList();
         SavesHeader.Text = $"My saves ({games.Count})";

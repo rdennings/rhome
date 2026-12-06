@@ -8,8 +8,17 @@ public enum SaveChange
     /// <summary>The same size and time as when it was last read.</summary>
     Same,
 
-    /// <summary>Changed on disk since it was last read (played and saved in the emulator, say), so it was read again.</summary>
+    /// <summary>
+    /// Changed on disk since it was last read (played and saved in the emulator, say), so it was read again, and checked
+    /// for damage again: a save that was damaged and was written again since isn't marked any more, and the other way round.
+    /// </summary>
     Changed,
+
+    /// <summary>
+    /// The same size and time as when it was last read, but not checked for damage then (it's known from a list stored
+    /// before rhome did that, issue #145), so it was read once more to check it.
+    /// </summary>
+    CheckedForDamage,
 
     /// <summary>The file is gone: deleted, renamed or moved. Scan now finds it again if it moved.</summary>
     Gone,
@@ -34,14 +43,14 @@ public sealed record SaveCheckResult(IReadOnlyList<CheckedFile> Files, IReadOnly
     public IEnumerable<ScannedFile> In(SaveChange change) => Files.Where(f => f.Change == change).Select(f => f.File);
 
     /// <summary>Whether anything differs from what was known (a file changed or went), so it's worth storing.</summary>
-    public bool AnythingChanged => Files.Any(f => f.Change is SaveChange.Changed or SaveChange.Gone);
+    public bool AnythingChanged => Files.Any(f => f.Change is SaveChange.Changed or SaveChange.CheckedForDamage or SaveChange.Gone);
 }
 
 /// <summary>
 /// The launch check (PLAN.md §2 "Loading saves"): looks only at the save files rhome already knows, never lists a
 /// folder. Each folder is asked once whether it can be reached, then each file for its size and time; only files that
-/// changed are read again. New saves need a full <see cref="SaveScan"/> (Scan now): listing a big ROM folder took
-/// 0.4–2 s in Spike B.
+/// changed are read again, and checked for damage again (<see cref="SaveIntegrity.Damage"/>). New saves need a full
+/// <see cref="SaveScan"/> (Scan now): listing a big ROM folder took 0.4–2 s in Spike B.
 /// </summary>
 public static class SaveCheck
 {
@@ -80,7 +89,9 @@ public static class SaveCheck
 
         if (now is not { } stamp)
             return new CheckedFile(file, SaveChange.Gone);
-        if (stamp == file.Entry.Stamp)
+        var same = stamp == file.Entry.Stamp;
+        // What was found when it was last read stands, damage included: a save is only read and checked again when it changed.
+        if (same && file.Save is not { Checked: false })
             return new CheckedFile(file, SaveChange.Same);
 
         var entry = file.Entry with { Size = stamp.Size, LastModified = stamp.LastModified };
@@ -91,6 +102,6 @@ public static class SaveCheck
             problems.Add(problem);
             return new CheckedFile(file, SaveChange.Unreachable);
         }
-        return new CheckedFile(file with { Entry = entry, Save = save }, SaveChange.Changed);
+        return new CheckedFile(file with { Entry = entry, Save = save }, same ? SaveChange.CheckedForDamage : SaveChange.Changed);
     }
 }
