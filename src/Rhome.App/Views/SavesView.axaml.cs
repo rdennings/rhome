@@ -24,11 +24,11 @@ public partial class SavesView : UserControl, IDualScreen
     }
 
     readonly MySaves? saves;
-    readonly AboutSheet about = new();
+    readonly SettingsSheet sheet;
     bool busy;
     string? notice;
 
-    /// <summary>Raised when the user taps Set up again.</summary>
+    /// <summary>Raised when the user taps Set up again in Settings.</summary>
     public event Action? SetUpAgain;
 
     /// <summary>Raised when the user taps Bank.</summary>
@@ -37,14 +37,17 @@ public partial class SavesView : UserControl, IDualScreen
     /// <summary>Raised when a save was opened.</summary>
     public event Action<OpenedSave>? Opened;
 
-    public SavesView()
+    public SavesView() : this((Settings?)null) { }
+
+    SavesView(Settings? settings)
     {
         InitializeComponent();
+        sheet = new SettingsSheet(settings);
+        sheet.SetUpAgain += () => SetUpAgain?.Invoke();
         ScanButton.Click += (_, _) => _ = Run(ScanAsync);
-        SetupButton.Click += (_, _) => SetUpAgain?.Invoke();
         BankButton.Click += (_, _) => OpenBank?.Invoke();
-        AboutButton.Click += (_, _) => about.Show();
-        Root.Children.Add(about);
+        SettingsButton.Click += (_, _) => sheet.Show();
+        Root.Children.Add(sheet);
         SavesList.SelectionChanged += (_, _) =>
         {
             if ((SavesList.SelectedItem as Control)?.Tag is FoundGame game)
@@ -55,20 +58,20 @@ public partial class SavesView : UserControl, IDualScreen
         };
     }
 
-    public SavesView(MySaves saves, BankFiles? bankFiles = null) : this()
+    public SavesView(MySaves saves, BankFiles? bankFiles = null, Settings? settings = null) : this(settings)
     {
         this.saves = saves;
         if (bankFiles is not null)
-            about.UseBank(bankFiles);
+            sheet.UseBank(bankFiles);
         ShowGames(); // what was known last time, before the check: no I/O
     }
 
-    /// <summary>Closes About if it's open; false when it wasn't, so the system back button leaves the app as usual.</summary>
+    /// <summary>Closes Settings if it's open; false when it wasn't, so the system back button leaves the app as usual.</summary>
     public bool CloseSheet()
     {
-        if (!about.IsVisible)
+        if (!sheet.IsVisible)
             return false;
-        about.Hide();
+        sheet.Hide();
         return true;
     }
 
@@ -181,7 +184,7 @@ public partial class SavesView : UserControl, IDualScreen
         if (saves is null || busy)
             return;
         busy = true;
-        ScanButton.IsEnabled = SetupButton.IsEnabled = SavesList.IsEnabled = false;
+        ScanButton.IsEnabled = sheet.CanSetUpAgain = SavesList.IsEnabled = false;
         try
         {
             await step();
@@ -193,7 +196,7 @@ public partial class SavesView : UserControl, IDualScreen
         finally
         {
             busy = false;
-            ScanButton.IsEnabled = SetupButton.IsEnabled = SavesList.IsEnabled = true;
+            ScanButton.IsEnabled = sheet.CanSetUpAgain = SavesList.IsEnabled = true;
         }
     }
 }

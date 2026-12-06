@@ -6,14 +6,16 @@ using Avalonia.Interactivity;
 namespace Rhome.App.Views;
 
 /// <summary>
-/// The app's one window: first-run setup until it has been done once, then My saves and the opened save. On a
-/// two-screen device (issue #49) each screen also gets the bottom screen: the split view and the bank put the picked-up
-/// Pokémon, the pending list and Save there; elsewhere it shows the log.
+/// The app's one window: the disclaimer until it has been acknowledged (issue #54), first-run setup until it has been
+/// done once, then My saves and the opened save. On a two-screen device (issue #49) each screen also gets the bottom
+/// screen: the split view and the bank put the picked-up Pokémon, the pending list and Save there; elsewhere it shows
+/// the log.
 /// </summary>
 public partial class MainView : UserControl
 {
     readonly MySaves? saves;
     readonly PendingChanges? pending;
+    readonly Settings? settings;
     readonly BottomLog bottomLog = new();
     readonly ISecondScreen? second;
     SavesView? savesView;
@@ -30,6 +32,10 @@ public partial class MainView : UserControl
         }
 
         AppLog.Write($"rhome on {platform.Description} · .NET {Environment.Version} · app storage: {platform.Storage.Root}");
+        settings = new Settings(platform);
+        AppLog.Write($"rhome {settings.Version}");
+        if (settings.LoadProblem is { } settingsProblem)
+            AppLog.Write(settingsProblem);
         var setup = new Setup(platform);
         if (setup.LoadProblem is { } problem)
             AppLog.Write(problem);
@@ -48,7 +54,9 @@ public partial class MainView : UserControl
             };
         }
 
-        if (setup.State.Done)
+        if (settings.NeedsDisclaimer)
+            ShowDisclaimer();
+        else if (setup.State.Done)
             ShowSaves();
         else
             ShowSetup();
@@ -130,6 +138,21 @@ public partial class MainView : UserControl
         second.Show(dual ? screen?.Bottom ?? bottomLog : null);
     }
 
+    /// <summary>The first-launch disclaimer; once acknowledged, setup (or My saves, if setup was done before).</summary>
+    void ShowDisclaimer()
+    {
+        var view = new DisclaimerView();
+        view.Accepted += () =>
+        {
+            AppLog.Write(settings!.AcceptDisclaimer(DateTimeOffset.Now));
+            if (saves!.Setup.State.Done)
+                ShowSaves();
+            else
+                ShowSetup();
+        };
+        Present(view);
+    }
+
     void ShowSetup()
     {
         var view = new SetupView(saves!);
@@ -141,7 +164,7 @@ public partial class MainView : UserControl
     {
         if (savesView is null)
         {
-            savesView = new SavesView(saves!, new BankFiles(Host.Platform!, pending!));
+            savesView = new SavesView(saves!, new BankFiles(Host.Platform!, pending!), settings);
             savesView.SetUpAgain += ShowSetup;
             savesView.Opened += ShowSave;
             savesView.OpenBank += ShowBank;
