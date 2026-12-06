@@ -236,6 +236,32 @@ sealed class FakePlatform(string storage) : IAppPlatform
 
     public void Release(string id) => Released.Add(id);
 
+    /// <summary>Where the save picker "puts" the next file (its path), or null to cancel.</summary>
+    public string? NextSaveAs { get; set; }
+    public string? LastSuggestedName { get; private set; }
+
+    /// <summary>The file the open picker hands back next, or null to cancel.</summary>
+    public ReadFile? NextRead { get; set; }
+    public Exception? ReadFails { get; set; }
+    public long LastMaxBytes { get; private set; }
+
+    public Task<string?> SaveFileAsync(string suggestedName, string mimeType, byte[] contents)
+    {
+        LastSuggestedName = suggestedName;
+        if (NextSaveAs is not { } path)
+            return Task.FromResult<string?>(null);
+        File.WriteAllBytes(path, contents);
+        return Task.FromResult<string?>(Path.GetFileName(path));
+    }
+
+    public Task<ReadFile?> ReadFileAsync(long maxBytes)
+    {
+        LastMaxBytes = maxBytes;
+        if (ReadFails is { } e)
+            throw e;
+        return Task.FromResult(NextRead);
+    }
+
     /// <summary>A picked file, as a folder holding just that file.</summary>
     sealed class OneFile(string path) : ISaveFolder
     {
