@@ -12,7 +12,7 @@ public sealed class SaveTextTests
     static ScannedFile File(string folderKey, byte[] bytes)
     {
         var folder = MelonDS.Folder(folderKey)!;
-        var summary = SaveDetector.Detect(bytes) is { } d ? SaveSummary.Of(d) : null;
+        var summary = SaveDetector.Detect(bytes) is { } d ? SaveSummary.Of(d, bytes) : null;
         return new ScannedFile(new ScanFolder(MelonDS, folder, null!), new FolderEntry("id", "Pokemon White.sav", bytes.Length, default), summary);
     }
 
@@ -75,6 +75,25 @@ public sealed class SaveTextTests
         var app = File("app", Fixture("white"));
 
         Assert.EndsWith($"{app.Save!.PlayTime} played", SaveText.Copy(new FoundGame([app], app, LoadCertainty.OnlyCopy), app), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Only_the_copy_the_emulator_loads_marks_the_game_damaged()
+    {
+        // A GBA-size-plus-16-bytes save: PKHeX reads it, rhome won't write it (issue #145).
+        var padded = Fixture("emerald").Concat(new byte[0x10]).ToArray();
+        var damaged = File("roms", padded);
+        var sound = File("app", Fixture("emerald"));
+        Assert.NotNull(damaged.Save!.Damage);
+
+        var ignored = new FoundGame([sound, damaged], sound, LoadCertainty.Known);
+        var loaded = new FoundGame([damaged, sound], damaged, LoadCertainty.Known);
+
+        Assert.Null(SaveText.Damaged(ignored));
+        Assert.Contains("played · ⚠ damaged · the emulator ignores this one", SaveText.Copy(ignored, damaged), StringComparison.Ordinal);
+        Assert.StartsWith("⚠ This save is 131,088 bytes, but a GBA Pokémon save is 131,072 bytes", SaveText.Damaged(loaded), StringComparison.Ordinal);
+        Assert.EndsWith("rhome won't open it to move Pokémon in or out.", SaveText.Damaged(loaded), StringComparison.Ordinal);
+        Assert.StartsWith("damaged: Pokemon White.sav in melonDS · next to the ROMs is 131,088 bytes", SaveText.Damaged(damaged), StringComparison.Ordinal);
     }
 
     [Fact]

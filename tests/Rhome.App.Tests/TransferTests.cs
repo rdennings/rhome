@@ -129,7 +129,9 @@ public sealed class TransferTests : IDisposable
         var platinum = pending.Open(Opened(GameVersion.Pt));
         pending.Stage(new ImportChange(platinum, new SaveSlot(1, 1), new BankSlot(1, 1), NewId: Guid.NewGuid()), Now);
 
-        File.WriteAllBytes(PlatinumPath, Fixture("platinum-us").Select((b, i) => i == 0x100 ? (byte)(b ^ 1) : b).ToArray());
+        var played = Read(PlatinumPath);
+        played.Money += 1; // a sound save that differs: one that's damaged doesn't even open from My saves (issue #145)
+        File.WriteAllBytes(PlatinumPath, played.Write().ToArray());
         File.SetLastWriteTimeUtc(PlatinumPath, DateTime.UtcNow.AddMinutes(5));
 
         var result = pending.Save(Now);
@@ -143,13 +145,16 @@ public sealed class TransferTests : IDisposable
     [Fact]
     public async Task A_damaged_save_is_refused_when_it_is_opened_and_left_alone()
     {
-        // Issue #55: refused with the reason before any change is staged, and never written.
+        // Issue #55: refused with the reason before any change is staged, and never written. Since issue #145 My saves
+        // refuses a save it knows is damaged first; this is the last line of defence, for one that went bad after My
+        // saves checked it (the emulator wrote it between the check and the read).
         var pending = await Start();
         var damaged = Fixture("platinum-us").Select((b, i) => i == 0x100 ? (byte)(b ^ 1) : b).ToArray();
+        var sound = Opened(GameVersion.Pt);
         File.WriteAllBytes(PlatinumPath, damaged);
         File.SetLastWriteTimeUtc(PlatinumPath, DateTime.UtcNow.AddMinutes(5));
 
-        var opened = Opened(GameVersion.Pt);
+        var opened = sound with { Save = SaveDetector.Detect(damaged)!, Bytes = damaged };
         var ex = Assert.Throws<InvalidOperationException>(() => pending.Open(opened));
 
         Assert.Equal($"Platinum ({opened.Save.Trainer}) fails its own checksums, so it may be damaged, and the game may not load it. " +

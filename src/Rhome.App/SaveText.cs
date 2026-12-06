@@ -30,12 +30,29 @@ public static class SaveText
     }
 
     /// <summary>
-    /// One copy of a game, for the opened save: where it is, how big, when it changed, and whether it's the one the
-    /// emulator loads.
+    /// The warning under a game whose loaded copy is damaged (issue #145), e.g. "⚠ This save fails its own checksums, …";
+    /// null when it isn't.
+    /// </summary>
+    public static string? Damaged(FoundGame game) =>
+        game.Damage is { } damage ? $"⚠ This save {damage} rhome won't open it to move Pokémon in or out." : null;
+
+    /// <summary>Why a damaged game doesn't open, when it's tapped.</summary>
+    public static string Refused(FoundGame game) =>
+        $"{Title(game)} {game.Damage} rhome won't move Pokémon in or out of it.";
+
+    /// <summary>A copy found damaged, for the log, e.g. "damaged: Platinum.sav in melonDS · … fails its own checksums, …".</summary>
+    public static string Damaged(ScannedFile file) =>
+        $"damaged: {file.Entry.RelativePath} in {file.Where.Name} {file.Save?.Damage}";
+
+    /// <summary>
+    /// One copy of a game, for the opened save: where it is, how big, when it changed, whether it's damaged, and whether
+    /// it's the one the emulator loads.
     /// </summary>
     public static string Copy(FoundGame game, ScannedFile copy)
     {
-        var what = copy.Save is null ? "not a save (empty?)" : $"{copy.Save.PlayTime} played";
+        var what = copy.Save is null ? "not a save (empty?)"
+            : copy.Save.IsDamaged ? $"{copy.Save.PlayTime} played · ⚠ damaged"
+            : $"{copy.Save.PlayTime} played";
         var text = $"{copy.Where.Name} · {copy.Entry.RelativePath} · {Size(copy.Entry.Size)} · " +
                    $"changed {copy.Entry.LastModified.ToLocalTime():g} · {what}";
         if (!game.HasSeveralCopies)

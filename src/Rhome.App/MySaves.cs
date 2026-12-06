@@ -13,7 +13,9 @@ namespace Rhome.App;
 /// <param name="Path">The file's <see cref="FolderEntry.RelativePath"/>.</param>
 /// <param name="Size">Its size when rhome last read it.</param>
 /// <param name="Modified">Its time when rhome last read it.</param>
-/// <param name="Save">What it was then; null for a copy that isn't a save (an empty file the emulator loads).</param>
+/// <param name="Save">What it was then, damage included (issue #145; a file stored before that has neither
+/// <c>damage</c> nor <c>checked</c>, and is checked once by the next launch check); null for a copy that isn't a save
+/// (an empty file the emulator loads).</param>
 public sealed record KnownFile(
     string Source,
     string? Emulator,
@@ -109,9 +111,10 @@ public sealed class MySaves
 
     /// <summary>
     /// Opens a game's save: checks its copies first, so a save that changed since rhome last read it is read again
-    /// (and the list updated), then reads the copy the emulator loads.
+    /// (and checked for damage again, and the list updated), then reads the copy the emulator loads.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The save is gone, or the copy the emulator loads isn't a save.</exception>
+    /// <exception cref="InvalidOperationException">The save is gone, the copy the emulator loads isn't a save, or it's
+    /// damaged; the message says which.</exception>
     /// <exception cref="IOException">The save couldn't be read.</exception>
     /// <exception cref="UnauthorizedAccessException">rhome no longer has access to it.</exception>
     public OpenedSave Open(FoundGame game)
@@ -133,6 +136,10 @@ public sealed class MySaves
         if (now.LoadedCopyIsNotASave)
             throw new InvalidOperationException(
                 $"{title}: the copy {now.Loaded.Where.Name} loads, {now.Loaded.Entry.RelativePath}, isn't a save (it's empty?), so there's nothing to open.");
+        // Marked damaged by the scan or check, and not changed since (issue #145). PendingChanges.Open checks the bytes
+        // read below again, for a save that went bad between the check and the read.
+        if (now.Damage is not null)
+            throw new InvalidOperationException(SaveText.Refused(now));
 
         var loaded = now.Loaded;
         var bytes = loaded.Where.Access.Open(loaded.Entry.Id).Read();

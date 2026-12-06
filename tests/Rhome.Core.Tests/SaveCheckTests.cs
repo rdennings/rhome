@@ -156,4 +156,76 @@ public sealed class SaveCheckTests
 
         Assert.Equal(1, app.AvailableChecks);
     }
+
+    // --- Damage (issue #145) ---
+
+    [Fact]
+    public void A_damaged_save_that_didnt_change_stays_marked_without_being_read()
+    {
+        var app = new MemoryFolder("app").Add("Platinum.sav", Fixtures.FailingChecksums("platinum-us"), Day);
+        var known = Scan(Folder(MelonDS, "app", app));
+        app.Opened.Clear();
+
+        var result = SaveCheck.Run(known);
+
+        Assert.Equal(SaveChange.Same, Assert.Single(result.Files).Change);
+        Assert.StartsWith("fails its own checksums", Assert.Single(result.Games).Damage, StringComparison.Ordinal);
+        Assert.Empty(app.Opened);
+    }
+
+    [Fact]
+    public void A_save_that_changed_and_is_now_damaged_is_marked()
+    {
+        var app = new MemoryFolder("app").Add("Platinum.sav", Fixtures.Bytes("platinum-us"), Day);
+        var known = Scan(Folder(MelonDS, "app", app));
+        Assert.Null(Assert.Single(SaveCheck.Run(known).Games).Damage);
+        app.Add("Platinum.sav", Fixtures.FailingChecksums("platinum-us"), Day.AddHours(1));
+
+        var result = SaveCheck.Run(known);
+
+        Assert.Equal(SaveChange.Changed, Assert.Single(result.Files).Change);
+        Assert.StartsWith("fails its own checksums", Assert.Single(result.Games).Damage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_damaged_save_the_emulator_wrote_again_is_no_longer_marked()
+    {
+        var app = new MemoryFolder("app").Add("Platinum.sav", Fixtures.FailingChecksums("platinum-us"), Day);
+        var known = Scan(Folder(MelonDS, "app", app));
+        Assert.NotNull(Assert.Single(SaveCheck.Run(known).Games).Damage);
+        app.Add("Platinum.sav", Fixtures.Bytes("platinum-us"), Day.AddHours(1)); // played and saved: sound again
+
+        var result = SaveCheck.Run(known);
+
+        Assert.Equal(SaveChange.Changed, Assert.Single(result.Files).Change);
+        Assert.Null(Assert.Single(result.Games).Damage);
+        Assert.True(result.AnythingChanged); // so it's stored
+    }
+
+    [Fact]
+    public void A_save_known_from_before_damage_was_checked_is_read_once_to_check_it()
+    {
+        // A list stored before issue #145 has no damage on its saves: each is read once, then known.
+        var app = new MemoryFolder("app")
+            .Add("Platinum.sav", Fixtures.FailingChecksums("platinum-us"), Day)
+            .Add("White.sav", Fixtures.Bytes("white"), Day);
+        var known = Scan(Folder(MelonDS, "app", app))
+            .Select(f => f with { Save = f.Save! with { Damage = null, Checked = false } })
+            .ToList();
+        app.Opened.Clear();
+
+        var first = SaveCheck.Run(known);
+
+        Assert.All(first.Files, f => Assert.Equal(SaveChange.CheckedForDamage, f.Change));
+        Assert.True(first.AnythingChanged);
+        Assert.Equal(["Platinum.sav", "White.sav"], app.Opened);
+        Assert.Equal([true, false], first.Games.Select(g => g.Damage is not null));
+        app.Opened.Clear();
+
+        var second = SaveCheck.Run(first.Files.Select(f => f.File));
+
+        Assert.All(second.Files, f => Assert.Equal(SaveChange.Same, f.Change));
+        Assert.Empty(app.Opened);
+        Assert.Equal([true, false], second.Games.Select(g => g.Damage is not null));
+    }
 }
