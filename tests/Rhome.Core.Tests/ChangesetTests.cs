@@ -182,12 +182,14 @@ public class ChangesetTests
         // PLAN.md §6.6. Flip bytes at random: a save that no longer passes its checksums is refused; one that still
         // does (the byte was outside every checked block) is a valid save as far as the game can tell.
         var original = Fixtures.Bytes(fixture);
-        var rng = new Random(fixture.GetHashCode(StringComparison.Ordinal));
+        var seed = StableSeed.Of(fixture);
+        var rng = new Random(seed);
         var refused = 0;
         for (var round = 0; round < 40; round++)
         {
             var bytes = original.ToArray();
-            bytes[rng.Next(bytes.Length)] ^= (byte)rng.Next(1, 256);
+            var at = rng.Next(bytes.Length);
+            bytes[at] ^= (byte)rng.Next(1, 256);
             var world = new World(fixture);
             world.Save(fixture).Bytes = bytes;
             var changeset = world.Changeset(fixture);
@@ -199,12 +201,12 @@ public class ChangesetTests
 
             if (detected is null || !detected.Save.ChecksumsValid)
             {
-                Assert.False(result.Succeeded);
-                Assert.Null(result.Failed); // refused for the save as a whole, before any change ran
+                Assert.True(!result.Succeeded, $"seed {seed}, round {round}: byte 0x{at:X} was damaged but the changeset succeeded");
+                Assert.True(result.Failed is null, $"seed {seed}, round {round}: refused at a change, not for the save as a whole"); // before any change ran
                 refused++;
             }
         }
-        Assert.NotEqual(0, refused);
+        Assert.True(refused != 0, $"seed {seed}: no damaged save was refused");
     }
 
     [Fact]

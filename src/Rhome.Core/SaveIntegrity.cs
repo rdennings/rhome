@@ -43,6 +43,9 @@ public static class SaveIntegrity
                 ? "isn't a save rhome recognizes: it may be damaged, cut short, or have something added to the end."
                 : $"is {Bytes(bytes.Length)}, which isn't the size of a Pokémon save: it may be cut short, or have something added to the end.");
 
+        // Tested through SaveDetector.IsSupported (SaveDetectorTests) rather than from bytes: PKHeX's blank saves of
+        // other generations (Gen 1/2, 6–9) aren't recognized from their own written bytes, and there are no fixtures
+        // for those games yet (#61). A real one detects, then lands here (issue #146).
         if (!detected.IsSupported)
             return (null, $"is a Gen {detected.Generation} save; rhome only works with the GBA and DS games so far.");
 
