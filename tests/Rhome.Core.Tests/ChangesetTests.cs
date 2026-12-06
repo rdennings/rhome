@@ -311,4 +311,100 @@ public class ChangesetTests
         Assert.DoesNotContain((ushort)Move.LuckyChant, new[] { options.Newest.Move1, options.Newest.Move2, options.Newest.Move3, options.Newest.Move4 });
         Assert.Null(preview.Outcomes[0].Kept); // Gen 3 → 4 drops nothing
     }
+
+    /// <summary>Kirlia, from Platinum's party, saved out into Emerald: its placeholder stays in the bank.</summary>
+    static (World World, BankPokemon Kirlia) OutInEmerald()
+    {
+        var world = new World("platinum-us", "emerald");
+        var id = Guid.NewGuid();
+        var changeset = world.Changeset("platinum-us", "emerald");
+        changeset.Add(new ImportChange(world.Id("platinum-us"), new SaveSlot(null, 1), NewId: id));
+        changeset.Add(new WithdrawChange(id, world.Id("emerald")));
+        Assert.True(world.Runner.Apply(changeset, Monday).Written);
+        return (world, world.Bank.Pokemon.Single(p => p.Id == id));
+    }
+
+    [Fact]
+    public void Clearing_a_placeholder_forgets_the_record_after_backing_up_the_bank_and_writes_no_save()
+    {
+        // Issue #51: the bank backup taken before the Save still holds the record, snapshots and all.
+        var (world, kirlia) = OutInEmerald();
+        var saves = world.Files().Saves;
+        var bankBefore = world.BankFile.Bytes!.ToArray();
+        var backups = world.Backups.Banks.Count;
+
+        var clear = new Changeset();
+        clear.Add(new ClearPlaceholderChange(kirlia.Id));
+        var result = world.Runner.Apply(clear, Monday.AddHours(1));
+
+        Assert.True(result.Written, result.Refusal);
+        var outcome = Assert.Single(result.Outcomes);
+        Assert.Equal("Clear the placeholder of Kirlia in Box 1 slot 1 (out in emerald, box 1 slot 2)", outcome.Description);
+        Assert.Equal(kirlia.Id, outcome.Pokemon?.Id);
+        Assert.Empty(world.Bank.Pokemon);
+        Assert.Null(world.Bank.At(kirlia.Slot));
+        Assert.Equal(2, world.Bank.Saves.Count); // the save stays known
+
+        Assert.Equal(backups + 1, world.Backups.Banks.Count);
+        Assert.Equal(bankBefore, world.Backups.Banks[^1]);
+        var kept = Assert.Single(BankJson.Read(new MemoryStream(world.Backups.Banks[^1])).Pokemon);
+        Assert.Equal(kirlia.Id, kept.Id);
+        Assert.Equal(kirlia.Snapshots.Select(s => s.Format), kept.Snapshots.Select(s => s.Format));
+        foreach (var (name, bytes) in saves)
+            Assert.Equal(bytes, world.Save(name).Bytes);
+    }
+
+    [Fact]
+    public void Only_a_checked_out_Pokemon_has_a_placeholder_to_clear()
+    {
+        var world = new World("platinum-us");
+        var first = world.Changeset("platinum-us");
+        first.Add(new ImportChange(world.Id("platinum-us"), new SaveSlot(null, 1)));
+        world.Runner.Apply(first, Monday);
+        var before = world.Files();
+
+        var clear = new Changeset();
+        clear.Add(new ClearPlaceholderChange(world.Bank.Pokemon[0].Id));
+        var result = world.Runner.Apply(clear, Monday.AddHours(1));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("Kirlia is in the bank, not out in a game, so it has no placeholder to clear.", result.Refusal);
+        before.AssertSameAs(world);
+    }
+
+    [Fact]
+    public void A_placeholder_left_by_a_withdraw_in_the_same_changes_cant_be_cleared()
+    {
+        var world = new World("platinum-us", "emerald");
+        var first = world.Changeset("platinum-us");
+        first.Add(new ImportChange(world.Id("platinum-us"), new SaveSlot(null, 1)));
+        world.Runner.Apply(first, Monday);
+        var kirlia = world.Bank.Pokemon[0];
+
+        var changeset = world.Changeset("emerald");
+        changeset.Add(new WithdrawChange(kirlia.Id, world.Id("emerald")));
+        changeset.Add(new ClearPlaceholderChange(kirlia.Id));
+        var result = world.Runner.Preview(changeset, Monday.AddHours(1));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(changeset.Changes[1], result.Failed);
+        Assert.StartsWith("Kirlia goes out to emerald with a change that isn't saved yet", result.Refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_import_says_which_record_it_made_or_returned_to()
+    {
+        var (world, kirlia) = OutInEmerald();
+        var newId = Guid.NewGuid();
+        var changeset = world.Changeset("emerald", "platinum-us");
+        changeset.Add(new ImportChange(world.Id("emerald"), kirlia.CheckedOut!.Slot, new BankSlot(2, 1), NewId: Guid.NewGuid()));
+        changeset.Add(new ImportChange(world.Id("platinum-us"), new SaveSlot(1, 1), NewId: newId));
+
+        var result = world.Runner.Preview(changeset, Monday.AddHours(1));
+
+        Assert.True(result.Succeeded, result.Refusal);
+        Assert.Equal((kirlia.Id, true), (result.Outcomes[0].Pokemon!.Id, result.Outcomes[0].Returned));
+        Assert.Equal(kirlia.Slot, result.Outcomes[0].Pokemon!.Slot); // back to its place, not where it was dropped
+        Assert.Equal((newId, false), (result.Outcomes[1].Pokemon!.Id, result.Outcomes[1].Returned));
+    }
 }

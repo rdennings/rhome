@@ -18,6 +18,7 @@ public sealed class SelectedCard : Button
     readonly TextBlock title = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly Grid stats = new() { ColumnDefinitions = new ColumnDefinitions("Auto,8,Auto,8,*"), Margin = new Thickness(0, 12, 0, 0), IsVisible = false };
     readonly TextBlock subtitle = new() { FontSize = 12, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap };
+    readonly TextBlock away = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, IsVisible = false };
     readonly UniformGrid moves = new() { Columns = 2, Margin = new Thickness(0, 10, 0, 0) };
     readonly TextBlock origin = new() { FontSize = 11, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap, LineHeight = 16, Margin = new Thickness(0, 10, 0, 0) };
     readonly TextBlock more = new() { Text = "Details ›", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
@@ -47,8 +48,9 @@ public sealed class SelectedCard : Button
         this[!BackgroundProperty] = this.GetResourceObservable("RhomeCard").ToBinding();
         this[!BorderBrushProperty] = this.GetResourceObservable("RhomeCardBorder").ToBinding();
         more[!TextBlock.ForegroundProperty] = this.GetResourceObservable("RhomeAccent").ToBinding();
+        away[!TextBlock.ForegroundProperty] = this.GetResourceObservable("RhomeAmber").ToBinding(); // amber: out in a game, as in the pending list
 
-        var head = new DockPanel { Children = { sprite, new StackPanel { Spacing = 2, Margin = new Thickness(10, 0, 0, 0), Children = { title, subtitle } } } };
+        var head = new DockPanel { Children = { sprite, new StackPanel { Spacing = 2, Margin = new Thickness(10, 0, 0, 0), Children = { title, subtitle, away } } } };
         DockPanel.SetDock(sprite, Dock.Left);
         shown = new StackPanel { Children = { head, stats, moves, origin, more } };
         Content = hint;
@@ -76,6 +78,8 @@ public sealed class SelectedCard : Button
         title.Text = details.Title;
         var nature = Fact(details.Facts, "Nature")?.Split(" (")[0];
         subtitle.Text = string.Join(" · ", new[] { details.Subtitle, nature, Fact(details.Facts, "Ability") }.Where(s => !string.IsNullOrEmpty(s)));
+        away.Text = details.Away;
+        away.IsVisible = details.Away is not null;
 
         ShowStats(details.Stats);
         moves.Children.Clear();

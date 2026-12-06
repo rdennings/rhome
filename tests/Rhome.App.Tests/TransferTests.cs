@@ -244,6 +244,87 @@ public sealed class TransferTests : IDisposable
         Assert.NotEqual(0, pending.Save(platinum).GetBoxSlotAtIndex(0).Species); // back in Platinum's box, as the changes leave it
     }
 
+    /// <summary>Kirlia from Platinum's party, saved out into Emerald's box 1 slot 2.</summary>
+    async Task<(PendingChanges Pending, Guid Emerald, BankPokemon Kirlia)> KirliaOutInEmerald()
+    {
+        var pending = await Start();
+        var platinum = pending.Open(Opened(GameVersion.Pt));
+        var emerald = pending.Open(Opened(GameVersion.E));
+        var kirlia = Guid.NewGuid();
+        pending.Stage(new ImportChange(platinum, new SaveSlot(null, 1), new BankSlot(1, 1), NewId: kirlia), Now);
+        pending.Stage(new WithdrawChange(kirlia, emerald, new SaveSlot(1, 2)), Now);
+        Assert.True(pending.Save(Now).Written);
+        return (pending, emerald, pending.Bank.Pokemon.Single(p => p.Id == kirlia));
+    }
+
+    [Fact]
+    public async Task A_pokemon_coming_back_unmistakably_goes_back_to_its_place_wherever_it_was_dropped()
+    {
+        var (pending, emerald, kirlia) = await KirliaOutInEmerald();
+
+        var staged = pending.Stage(new ImportChange(emerald, new SaveSlot(1, 2), new BankSlot(2, 5), NewId: Guid.NewGuid()), Now.AddHours(1));
+
+        Assert.True(staged.Succeeded, staged.Refusal);
+        Assert.Empty(staged.Candidates);
+        var outcome = Assert.Single(pending.Outcomes);
+        Assert.True(outcome.Returned);
+        Assert.Equal(kirlia.Id, Assert.Single(pending.Bank.Pokemon).Id);
+        Assert.True(pending.Bank.Pokemon[0].IsInBank);
+        Assert.Null(pending.Bank.At(new BankSlot(2, 5)));
+        var line = Assert.Single(PendingView.Lines(pending));
+        Assert.EndsWith("→ back to its place, Bank Box 1", line.Route, StringComparison.Ordinal);
+        Assert.Equal([new BankSlot(1, 1)], PendingView.ArrivingInBank(pending));
+    }
+
+    [Fact]
+    public async Task A_placeholder_whose_pokemon_left_its_save_is_cleared_through_Save_and_the_bank_backup_keeps_it()
+    {
+        var (pending, emerald, kirlia) = await KirliaOutInEmerald();
+        Assert.Equal(PlaceholderState.Out, Placeholders.InSave(pending.Bank, kirlia, emerald, pending.Save(emerald))?.State);
+
+        // In the game, Kirlia leaves the box, and so does the older copy of it the fixture holds in box 1 slot 1 (with the
+        // same IDs, it would keep the placeholder from being stale); the save is opened again.
+        var save = Read(EmeraldPath);
+        save.SetBoxSlotAtIndex(save.BlankPKM, 0, EntityImportSettings.None);
+        save.SetBoxSlotAtIndex(save.BlankPKM, 1, EntityImportSettings.None);
+        File.WriteAllBytes(EmeraldPath, save.Write().ToArray());
+        File.SetLastWriteTimeUtc(EmeraldPath, DateTime.UtcNow.AddMinutes(5));
+        Assert.Equal(emerald, pending.Open(Opened(GameVersion.E)));
+        var status = Placeholders.InSave(pending.Bank, kirlia, emerald, pending.Save(emerald));
+        Assert.Equal(PlaceholderState.LeftSave, status?.State);
+        var emeraldBytes = File.ReadAllBytes(EmeraldPath);
+
+        Assert.True(pending.Stage(new ClearPlaceholderChange(kirlia.Id), Now.AddHours(1)).Succeeded);
+
+        Assert.Empty(pending.Bank.Pokemon); // shown as the changes leave it
+        Assert.Equal(new PendingLine("Kirlia · Lv20", "Placeholder cleared · Bank Box 1", PendingDirection.InBank, 0), Assert.Single(PendingView.Lines(pending)));
+        Assert.Equal([new BankSlot(1, 1)], PendingView.ClearedInBank(pending));
+        Assert.Single(platform.Storage.Bank.Load().Pokemon); // nothing written yet
+
+        Assert.True(pending.Save(Now.AddHours(1)).Written);
+
+        Assert.Empty(platform.Storage.Bank.Load().Pokemon);
+        Assert.Equal(emeraldBytes, File.ReadAllBytes(EmeraldPath)); // no save is touched
+        Assert.Contains(platform.Storage.Backups.BankBackups(), path =>
+        {
+            using var stream = File.OpenRead(path);
+            return BankJson.Read(stream).Pokemon.SingleOrDefault(p => p.Id == kirlia.Id) is { IsInBank: false } kept
+                   && kept.Snapshots.Count == kirlia.Snapshots.Count;
+        });
+    }
+
+    [Fact]
+    public async Task A_placeholder_whose_save_is_gone_from_My_saves_is_stale()
+    {
+        var (pending, _, kirlia) = await KirliaOutInEmerald();
+        Assert.Equal(PlaceholderState.Out, Placeholders.InMySaves(pending.Bank, kirlia, saves)?.State);
+
+        File.Delete(EmeraldPath);
+        saves.Check();
+
+        Assert.Equal(PlaceholderState.SaveGone, Placeholders.InMySaves(pending.Bank, kirlia, saves)?.State);
+    }
+
     /// <summary>An import (issue #53) may know an opened save by another ID: the save is matched to it from then on.</summary>
     [Fact]
     public async Task After_an_import_a_save_is_matched_to_the_imported_banks_record()

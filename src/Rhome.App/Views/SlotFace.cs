@@ -34,7 +34,15 @@ static class SlotFace
 {
     public static Control For(SpriteRequest sprite, string name, string line, double fontSize)
     {
-        var level = new TextBlock { Text = line, FontSize = fontSize, LineHeight = fontSize + 2, Classes = { "muted" }, HorizontalAlignment = HorizontalAlignment.Center };
+        var level = new TextBlock
+        {
+            Text = line,
+            FontSize = fontSize,
+            LineHeight = fontSize + 2,
+            Classes = { "muted" },
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis, // a placeholder's game, e.g. "HeartGold/SoulSilver" (issue #51)
+        };
         DockPanel.SetDock(level, Dock.Bottom);
         var fallback = new TextBlock
         {
