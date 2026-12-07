@@ -65,12 +65,6 @@ public static class BankRestore
     }
 
     /// <summary>When a backup was taken, from its name (<see cref="BackupFolder"/> names them by UTC time), or else its file time.</summary>
-    static DateTimeOffset TakenAt(string path)
-    {
-        var name = Path.GetFileNameWithoutExtension(path);
-        return name.Length >= 19 && DateTime.TryParseExact(name[..19], "yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture,
-            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time)
-            ? new DateTimeOffset(time, TimeSpan.Zero)
-            : new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
-    }
+    static DateTimeOffset TakenAt(string path) =>
+        new(BackupFolder.Taken(path) ?? File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
 }

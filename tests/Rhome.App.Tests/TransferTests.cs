@@ -107,6 +107,30 @@ public sealed class TransferTests : IDisposable
     }
 
     [Fact]
+    public async Task A_save_that_cant_be_read_back_after_saving_still_counts_as_saved()
+    {
+        var pending = await Start();
+        var platinum = pending.Open(Opened(GameVersion.Pt));
+        var emerald = pending.Open(Opened(GameVersion.E)); // only looked at
+        pending.Stage(new ImportChange(platinum, new SaveSlot(1, 1), new BankSlot(1, 1), NewId: Guid.NewGuid()), Now);
+        platform.ReadAfterWriteFails = new IOException("the provider hiccupped");
+
+        var result = pending.Save(Now);
+
+        Assert.True(result.Written, result.Refusal);
+        Assert.True(pending.IsEmpty);
+        Assert.Equal(0, pending.Save(platinum).GetBoxSlotAtIndex(0).Species); // shown as written
+        Assert.Equal(0, Read(PlatinumPath).GetBoxSlotAtIndex(0).Species);
+
+        // The hiccup passes: both saves still take changes, starting from what's on disk.
+        platform.ReadAfterWriteFails = null;
+        Assert.True(pending.Stage(new ImportChange(platinum, new SaveSlot(1, 2), new BankSlot(1, 2), NewId: Guid.NewGuid()), Now).Succeeded);
+        Assert.True(pending.Stage(new ImportChange(emerald, new SaveSlot(1, 1), new BankSlot(1, 3), NewId: Guid.NewGuid()), Now).Succeeded);
+        Assert.True(pending.Save(Now).Written);
+        Assert.Equal(3, platform.Storage.Bank.Load().Pokemon.Count);
+    }
+
+    [Fact]
     public async Task A_pokemon_too_new_for_the_game_is_refused_and_not_staged()
     {
         var pending = await Start();

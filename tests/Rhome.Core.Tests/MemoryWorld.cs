@@ -11,6 +11,9 @@ sealed class MemorySave(byte[] bytes) : ISaveLocation
     public int Writes { get; private set; }
     public Exception? FailNextWrite { get; set; }
 
+    /// <summary>The next write stores only the first half of what it was given, then throws this: a torn write.</summary>
+    public Exception? TearNextWrite { get; set; }
+
     /// <summary>Runs after each write, e.g. to play an emulator saving another file in the meantime.</summary>
     public Action? AfterWrite { get; set; }
 
@@ -22,6 +25,14 @@ sealed class MemorySave(byte[] bytes) : ISaveLocation
         {
             FailNextWrite = null;
             throw e;
+        }
+        if (TearNextWrite is { } torn)
+        {
+            TearNextWrite = null;
+            Assert.Equal(Bytes.Length, contents.Length);
+            contents[..(contents.Length / 2)].CopyTo(Bytes);
+            Writes++;
+            throw torn;
         }
         Assert.Equal(Bytes.Length, contents.Length);
         Bytes = contents.ToArray();

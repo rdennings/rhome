@@ -35,12 +35,17 @@ public sealed class BankPokemon
     /// <summary>The snapshot in a given format (e.g. "PK3"), or null when it has never lived in that format.</summary>
     public Snapshot? SnapshotIn(string format) => Snapshots.Find(s => s.Format == format);
 
-    /// <summary>The most recently captured snapshot: the Pokémon as it is now.</summary>
+    /// <summary>The most recently kept snapshot: the Pokémon as it is now.</summary>
+    /// <remarks>
+    /// By the order the snapshots were kept in (<see cref="Keep"/> puts each one last, and the bank file keeps the
+    /// order), not by <see cref="Snapshot.CapturedAt"/>: a device clock set back, or a bank from a device whose clock
+    /// was ahead, would otherwise make an older snapshot look newer, and a withdraw would lose what the Pokémon did since.
+    /// </remarks>
     [JsonIgnore]
-    public Snapshot Newest => Snapshots.MaxBy(s => s.CapturedAt)
-        ?? throw new InvalidOperationException($"Pokémon {Id} has no snapshot.");
+    public Snapshot Newest => Snapshots.Count > 0 ? Snapshots[^1]
+        : throw new InvalidOperationException($"Pokémon {Id} has no snapshot.");
 
-    /// <summary>Stores a snapshot, replacing the one in the same format if there is one.</summary>
+    /// <summary>Stores a snapshot as the newest, replacing the one in the same format if there is one.</summary>
     public void Keep(Snapshot snapshot)
     {
         Snapshots.RemoveAll(s => s.Format == snapshot.Format);

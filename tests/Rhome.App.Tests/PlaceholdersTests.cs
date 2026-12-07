@@ -191,6 +191,26 @@ public sealed class PlaceholdersTests
     }
 
     [Fact]
+    public void A_pokemon_left_at_the_day_care_hasnt_left_its_save()
+    {
+        var gastly = GastlyOutInEmerald(out var slot);
+        var pk = At(emerald, slot);
+        var data = new byte[pk.SIZE_STORED];
+        pk.WriteEncryptedDataStored(data);
+        data.CopyTo(((IDaycareStorage)emerald).GetDaycareSlot(0).Span);
+        Release(emerald, slot);
+
+        var status = Placeholders.InSave(bank, gastly, emeraldId, emerald)!;
+
+        Assert.Equal(PlaceholderState.Moved, status.State);
+        Assert.False(status.IsStale);
+        Assert.Null(status.Now);
+        Assert.Equal($"It's no longer in {slot}, where it went, but the Day Care in Emerald — {emerald.OT} holds a Pokémon " +
+                     "with its personality value and trainer IDs: most likely it. rhome can't take Pokémon from there, so " +
+                     "take it out in the game first, then bring it back to return it to its place in the bank.", status.Text);
+    }
+
+    [Fact]
     public void Another_pokemon_in_its_slot_doesnt_count_as_it()
     {
         var gastly = GastlyOutInEmerald(out var slot);

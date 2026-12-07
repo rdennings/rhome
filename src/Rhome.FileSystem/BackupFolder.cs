@@ -36,7 +36,13 @@ public sealed class BackupFolder(string root, int keep = 10, int? keepBank = nul
     void Write(string folder, string extension, ReadOnlySpan<byte> contents, DateTimeOffset when, int keep)
     {
         Directory.CreateDirectory(folder);
-        var stamp = when.UtcDateTime.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
+        var stamp = Stamp(when.UtcDateTime);
+        // Names must sort in the order the backups were taken: the oldest by name are deleted, and the newest is the one
+        // restored. With the clock set back, this backup's time would sort before the ones already there, and it would
+        // be the first deleted, just before rhome writes over what it backs up. So it's never named earlier than the
+        // newest one there: a millisecond after it instead.
+        if (List(folder) is [.., var newest] && Taken(newest) is { } last && string.CompareOrdinal(stamp, Stamp(last)) <= 0)
+            stamp = Stamp(last.AddMilliseconds(1));
         // A counter keeps two backups from the same millisecond apart, and still sorts in order.
         string path;
         var n = 1;
@@ -47,8 +53,22 @@ public sealed class BackupFolder(string root, int keep = 10, int? keepBank = nul
         new FileOnDisk(path).Replace(contents);
 
         var all = List(folder);
-        foreach (var old in all.Take(Math.Max(0, all.Count - keep)))
+        foreach (var old in all.Take(Math.Max(0, all.Count - keep)).Where(old => old != path))
             File.Delete(old);
+    }
+
+    const string StampFormat = "yyyyMMdd-HHmmss-fff";
+
+    static string Stamp(DateTime utc) => utc.ToString(StampFormat, CultureInfo.InvariantCulture);
+
+    /// <summary>The UTC time a backup's name gives, or null for a file not named by <see cref="Write"/>.</summary>
+    internal static DateTime? Taken(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        return name.Length >= StampFormat.Length && DateTime.TryParseExact(name[..StampFormat.Length], StampFormat,
+            CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time)
+            ? time
+            : null;
     }
 
     static int AtLeastOne(int keep, string name) =>
