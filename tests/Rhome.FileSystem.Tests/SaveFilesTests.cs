@@ -73,6 +73,24 @@ public sealed class SaveFilesTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => new BackupFolder(folder, keep: 0));
     }
 
+    [Fact]
+    public void A_backup_taken_with_the_clock_set_back_is_kept_as_the_newest()
+    {
+        var backups = new BackupFolder(Path.Combine(folder, "backups"), keep: 3);
+        var id = Guid.NewGuid();
+        for (byte i = 1; i <= 3; i++)
+            backups.KeepSave(id, [i], Monday.AddMinutes(i));
+        backups.KeepBank("[1]"u8, Monday);
+
+        backups.KeepSave(id, [4], Monday.AddYears(-1)); // the device's clock was reset
+        backups.KeepBank("[2]"u8, Monday.AddYears(-1));
+
+        Assert.Equal([[2], [3], [4]], backups.SaveBackups(id).Select(File.ReadAllBytes));
+        Assert.Equal("[2]"u8.ToArray(), File.ReadAllBytes(backups.BankBackups()[^1]));
+        // Named just after the one before it, so it still sorts last.
+        Assert.StartsWith("20261109-233300-001",Path.GetFileName(backups.SaveBackups(id)[^1]));
+    }
+
     [Theory]
     [InlineData("cut")]
     [InlineData("padded")]

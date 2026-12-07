@@ -232,7 +232,33 @@ sealed class FakePlatform(string storage) : IAppPlatform
 
     public Task<PickedLocation?> PickSaveFileAsync() => Task.FromResult(NextFile);
 
-    public ISaveFolder Open(string id) => File.Exists(id) ? new OneFile(id) : new FolderOnDisk(id);
+    public ISaveFolder Open(string id) => new Watched(File.Exists(id) ? new OneFile(id) : new FolderOnDisk(id), this);
+
+    /// <summary>Once set, reading a save back after rhome wrote it fails, as a storage provider might.</summary>
+    public Exception? ReadAfterWriteFails { get; set; }
+
+    /// <summary>A folder whose saves fail to read back after a write when <see cref="ReadAfterWriteFails"/> says so.</summary>
+    sealed class Watched(ISaveFolder inner, FakePlatform platform) : ISaveFolder
+    {
+        public string DisplayName => inner.DisplayName;
+        public bool IsAvailable() => inner.IsAvailable();
+        public IReadOnlyList<FolderEntry> List(int maxDepth) => inner.List(maxDepth);
+        public FileStamp? Stat(string id) => inner.Stat(id);
+        public ISaveLocation Open(string id) => new Location(inner.Open(id), platform);
+
+        sealed class Location(ISaveLocation inner, FakePlatform platform) : ISaveLocation
+        {
+            bool written;
+
+            public byte[] Read() => written && platform.ReadAfterWriteFails is { } e ? throw e : inner.Read();
+
+            public void WriteInPlace(ReadOnlySpan<byte> contents)
+            {
+                inner.WriteInPlace(contents);
+                written = true;
+            }
+        }
+    }
 
     public void Release(string id) => Released.Add(id);
 

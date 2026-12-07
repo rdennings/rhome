@@ -277,6 +277,7 @@ public sealed class PendingChanges
         if (!result.Written)
             return result;
 
+        var before = changeset;
         changeset = new Changeset();
         preview = null;
         Bank = result.Bank!;
@@ -285,10 +286,27 @@ public sealed class PendingChanges
         foreach (var (id, save) in open.ToList())
         {
             // Read each save back, so the next changes start from what's on disk now.
-            var bytes = save.Location.Read();
-            changeset.Opened(id, bytes);
-            if (SaveDetector.Detect(bytes) is { } detected)
-                open[id] = save with { Save = detected.Save };
+            try
+            {
+                var bytes = save.Location.Read();
+                changeset.Opened(id, bytes);
+                if (SaveDetector.Detect(bytes) is { } detected)
+                    open[id] = save with { Save = detected.Save };
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Everything is written by now, so a read that fails mustn't turn the Save into a failure. Go on from
+                // the save as rhome wrote it (or, if this Save didn't touch it, as it was opened). If the file isn't
+                // that, the next Save refuses it as changed since it was opened, and nothing is lost.
+                if (result.Saves.TryGetValue(id, out var written)
+                    && result.Bank!.Saves.Find(s => s.Id == id)?.LastSeenHash is { } hash)
+                {
+                    changeset.Opened(id, hash);
+                    open[id] = save with { Save = written };
+                }
+                else if (before.SeenHash(id) is { } seen)
+                    changeset.Opened(id, seen);
+            }
         }
         return result;
     }

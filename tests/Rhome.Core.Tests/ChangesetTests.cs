@@ -104,6 +104,44 @@ public class ChangesetTests
     }
 
     [Fact]
+    public void A_save_whose_own_write_fails_partway_is_put_back_too()
+    {
+        var world = new World("platinum-us", "emerald");
+        var first = world.Changeset("platinum-us");
+        first.Add(new ImportChange(world.Id("platinum-us"), new SaveSlot(null, 1)));
+        world.Runner.Apply(first, Monday);
+        var kirlia = world.Bank.Pokemon[0];
+        var before = world.Files();
+
+        var changeset = world.Changeset("emerald");
+        changeset.Add(new WithdrawChange(kirlia.Id, world.Id("emerald")));
+        world.Save("emerald").TearNextWrite = new IOException("card removed");
+
+        var e = Assert.Throws<ChangesetWriteException>(() => world.Runner.Apply(changeset, Monday.AddHours(1)));
+
+        Assert.Contains("Nothing was changed", e.Message);
+        before.AssertSameAs(world);
+        Assert.Equal(2, world.Save("emerald").Writes); // the torn write, then putting it back
+        Assert.True(world.Bank.Pokemon.Single().IsInBank);
+    }
+
+    [Fact]
+    public void A_write_that_fails_before_changing_anything_isnt_written_again()
+    {
+        var world = new World("platinum-us");
+        var before = world.Files();
+        var changeset = world.Changeset("platinum-us");
+        changeset.Add(new ImportChange(world.Id("platinum-us"), new SaveSlot(1, 3)));
+        world.Save("platinum-us").FailNextWrite = new IOException("can't open it");
+
+        var e = Assert.Throws<ChangesetWriteException>(() => world.Runner.Apply(changeset, Monday));
+
+        Assert.Contains("Nothing was changed", e.Message);
+        before.AssertSameAs(world);
+        Assert.Equal(0, world.Save("platinum-us").Writes);
+    }
+
+    [Fact]
     public void A_bank_that_cant_be_written_puts_the_saves_back()
     {
         var world = new World("platinum-us");

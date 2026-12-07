@@ -142,6 +142,23 @@ public class BankTests
     }
 
     [Fact]
+    public void The_newest_snapshot_is_the_last_one_kept_even_with_the_clock_set_back()
+    {
+        var bank = SampleBank();
+        var pokemon = bank.Pokemon[0];
+        var pk4 = bank.Pokemon[1].Snapshots.Single(); // real Gen 4 data, from the Platinum Pokémon
+        Assert.Equal("PK4", pk4.Format);
+        var back = pk4 with { CapturedAt = Monday.AddDays(-30) }; // the device's clock was reset
+
+        pokemon.Keep(back);
+
+        Assert.Same(back, pokemon.Newest);
+        // And the order survives the bank file.
+        var read = BankJson.Read(new MemoryStream(BankJson.ToBytes(bank)));
+        Assert.Equal("PK4", read.Pokemon[0].Newest.Format);
+    }
+
+    [Fact]
     public void A_new_bank_has_one_group_of_named_empty_boxes()
     {
         var bank = new Bank();

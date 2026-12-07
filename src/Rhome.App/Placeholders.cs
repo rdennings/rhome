@@ -11,7 +11,8 @@ public enum PlaceholderState
 
     /// <summary>
     /// Not in the slot it went into, but something else in its save has its personality value and trainer IDs: most
-    /// likely it, moved in the game. Not stale: rhome won't offer to clear a placeholder whose Pokémon may still be there.
+    /// likely it, moved in the game, or left somewhere outside the boxes such as the Day Care
+    /// (<see cref="SaveContents.Elsewhere"/>). Not stale: rhome won't offer to clear a placeholder whose Pokémon may still be there.
     /// </summary>
     Moved,
 
@@ -103,6 +104,12 @@ public static class Placeholders
                     "hold Pokémon with its personality value and trainer IDs: most likely one of them is it, moved in the game. " +
                     "Bringing one back asks which one it is.", untouched.Count == 1 ? untouched[0].Where : null);
             }
+            else if (SaveContents.Elsewhere(save).FirstOrDefault(o => Identity.SameIds(o.Pokemon, written)) is { } other)
+                // Left at the Day Care, say: still in the save, just where rhome can't take it from.
+                result[record.Id] = new PlaceholderStatus(PlaceholderState.Moved,
+                    $"It's no longer in {away.Slot}, where it went, but {other.Place} in {name} holds a Pokémon with its " +
+                    "personality value and trainer IDs: most likely it. rhome can't take Pokémon from there, so take it " +
+                    "out in the game first, then bring it back to return it to its place in the bank.");
             else
                 result[record.Id] = new PlaceholderStatus(PlaceholderState.LeftSave,
                     $"It's no longer in {name}: not in {away.Slot}, where it went, and nowhere else in that save either. " +

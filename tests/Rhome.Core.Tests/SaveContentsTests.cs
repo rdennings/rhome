@@ -25,6 +25,30 @@ public class SaveContentsTests
         Assert.Equal("box 3 slot 7", found.Where.ToString());
     }
 
+    [Theory]
+    [InlineData("emerald")]
+    [InlineData("leafgreen")]
+    [InlineData("platinum-us")]
+    [InlineData("soulsilver")]
+    [InlineData("white")]
+    [InlineData("white2")]
+    public void A_pokemon_at_the_day_care_is_found_outside_the_boxes(string fixture)
+    {
+        var save = Load(fixture);
+        Assert.DoesNotContain(SaveContents.Elsewhere(save), o => o.Place == "the Day Care");
+        var pk = SaveContents.Party(save).First(s => s.Pokemon.Species != 0).Pokemon;
+        var data = new byte[pk.SIZE_STORED];
+        pk.WriteEncryptedDataStored(data);
+        var daycare = (IDaycareStorage)save;
+        data.CopyTo(daycare.GetDaycareSlot(1).Span);
+        daycare.SetDaycareOccupied(1, true);
+
+        var found = Assert.Single(SaveContents.Elsewhere(save), o => o.Place == "the Day Care");
+
+        Assert.Equal(pk.Species, found.Pokemon.Species);
+        Assert.Equal(pk.PID, found.Pokemon.PID);
+    }
+
     [Fact]
     public void Party_slots_have_no_box()
     {

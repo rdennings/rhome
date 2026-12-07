@@ -55,7 +55,13 @@ public sealed class Changeset
     public bool IsEmpty => _changes.Count == 0;
 
     /// <summary>Records the save's bytes as the user is seeing them. Call it when a save is opened.</summary>
-    public void Opened(Guid saveId, ReadOnlySpan<byte> contents) => _seen[saveId] = SaveHash.Of(contents);
+    public void Opened(Guid saveId, ReadOnlySpan<byte> contents) => Opened(saveId, SaveHash.Of(contents));
+
+    /// <summary>
+    /// Records the save as the user is seeing it, by its <see cref="SaveHash"/>: for when the bytes are known only by
+    /// their hash, e.g. a save rhome just wrote (<see cref="BankSave.LastSeenHash"/>) that couldn't be read back.
+    /// </summary>
+    public void Opened(Guid saveId, string hash) => _seen[saveId] = hash;
 
     /// <summary>The hash of the save as the user saw it, or null when it was never opened.</summary>
     public string? SeenHash(Guid saveId) => _seen.GetValueOrDefault(saveId);
@@ -187,7 +193,8 @@ public sealed class ChangesetWriteException(string message, Exception inner) : E
 /// Then every change runs in memory, and every result is checked: each new save must read back as the same game with
 /// valid checksums and the same size, and the bank must pass its own rules. Only then are the backups made (each save,
 /// and the bank), the saves overwritten in place, and the bank written last. Each save is read once more right before
-/// its write, and the Save stops if it changed. If a write fails or stops, the saves written so far are put back.
+/// its write, and the Save stops if it changed. If a write fails or stops, the saves written so far are put back,
+/// the one whose write failed included (it may be half written).
 /// </remarks>
 public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocation?> saves, IBackups backups)
 {
@@ -251,8 +258,10 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
                 // Read once more right before writing: an emulator may have saved the game since it was opened (issue #55).
                 if (!save.Location.Read().AsSpan().SequenceEqual(save.Original))
                     throw new SaveChangedException(Name(bank, save.Id));
-                save.Location.WriteInPlace(bytes);
+                // Listed before the write, not after: a write that fails partway leaves the file half new and half
+                // old, and it has to be put back like the ones written in full.
                 written.Add(save);
+                save.Location.WriteInPlace(bytes);
             }
             bankStore.Save(bank);
         }
@@ -263,7 +272,9 @@ public sealed class ChangesetRunner(IBankStore bankStore, Func<Guid, ISaveLocati
             {
                 try
                 {
-                    save.Location.WriteInPlace(save.Original);
+                    // A write that failed before changing anything (say, the file can't be opened) has nothing to put back.
+                    if (!save.Location.Read().AsSpan().SequenceEqual(save.Original))
+                        save.Location.WriteInPlace(save.Original);
                 }
                 catch (Exception)
                 {
