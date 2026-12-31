@@ -36,9 +36,15 @@ public sealed record CheckedFile(ScannedFile File, SaveChange Change);
 
 /// <param name="Files">Every file that was checked, in the order given.</param>
 /// <param name="Games">The games again, from the files that are still there.</param>
+/// <param name="Unreadable">Files that should be Pokémon saves but aren't ones rhome recognizes (issue #158).</param>
 /// <param name="Problems">Files that couldn't be checked or read, one line each.</param>
 /// <param name="Took">How long the check took (PLAN.md §2: about 150 ms on the Thor).</param>
-public sealed record SaveCheckResult(IReadOnlyList<CheckedFile> Files, IReadOnlyList<FoundGame> Games, IReadOnlyList<string> Problems, TimeSpan Took)
+public sealed record SaveCheckResult(
+    IReadOnlyList<CheckedFile> Files,
+    IReadOnlyList<FoundGame> Games,
+    IReadOnlyList<ScannedFile> Unreadable,
+    IReadOnlyList<string> Problems,
+    TimeSpan Took)
 {
     public IEnumerable<ScannedFile> In(SaveChange change) => Files.Where(f => f.Change == change).Select(f => f.File);
 
@@ -70,8 +76,9 @@ public static class SaveCheck
             files.Add(up ? Check(file, problems) : new CheckedFile(file, SaveChange.Unreachable));
         }
 
-        var games = SaveScan.Group(files.Where(f => f.Change != SaveChange.Gone).Select(f => f.File));
-        return new SaveCheckResult(files, games, problems, clock.Elapsed);
+        var there = files.Where(f => f.Change != SaveChange.Gone).Select(f => f.File).ToList();
+        var games = SaveScan.Group(there);
+        return new SaveCheckResult(files, games, SaveScan.Unreadable(there, games), problems, clock.Elapsed);
     }
 
     static CheckedFile Check(ScannedFile file, List<string> problems)
@@ -95,13 +102,13 @@ public static class SaveCheck
             return new CheckedFile(file, SaveChange.Same);
 
         var entry = file.Entry with { Size = stamp.Size, LastModified = stamp.LastModified };
-        var (save, problem) = SaveScan.TryRead(file.Where, entry);
+        var (read, problem) = SaveScan.TryRead(file.Where, entry, file.Save ?? file.Was);
         if (problem is not null)
         {
             // Keep the old stamp, so the next check reads it again.
             problems.Add(problem);
             return new CheckedFile(file, SaveChange.Unreachable);
         }
-        return new CheckedFile(file with { Entry = entry, Save = save }, same ? SaveChange.CheckedForDamage : SaveChange.Changed);
+        return new CheckedFile(read, same ? SaveChange.CheckedForDamage : SaveChange.Changed);
     }
 }

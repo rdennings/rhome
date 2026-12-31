@@ -138,16 +138,27 @@ public partial class SetupView : UserControl, IDualScreen
             AppLog.Write($"scanned {folder.Folder.Access.DisplayName}: {folder.State}, {folder.Files} files, " +
                          $"{folder.Saves} saves, {folder.Took.TotalMilliseconds:0} ms{(folder.Error is null ? "" : ": " + folder.Error)}");
         }
-        foreach (var file in result.Games.SelectMany(g => g.Copies).Where(f => f.Save is { IsDamaged: true }))
-            AppLog.Write(SaveText.Damaged(file));
+        foreach (var trouble in result.Games.SelectMany(g => g.Copies).Concat(result.Unreadable).Select(SaveText.Trouble).OfType<string>())
+            AppLog.Write(trouble);
         foreach (var problem in result.Problems)
             AppLog.Write(problem);
 
+        // What My saves will list; saves of generations rhome doesn't read now are only counted.
+        var games = result.Games.Where(saves!.IsListed).ToList();
+        var unreadable = result.Unreadable.Where(saves.IsListed).ToList();
+        var hidden = result.Games.Count - games.Count;
+        var lines = new List<string>();
+        if (games.Count > 0)
+            lines.Add($"Found {Plural(games.Count, "game")}: {string.Join(", ", games.Select(SaveText.Title))}.");
+        else if (hidden == 0 && unreadable.Count == 0)
+            lines.Add("No Pokémon saves yet. Play a little and save in game, check the folders above, then scan again.");
+        if (unreadable.Count > 0)
+            lines.Add($"Can't read {string.Join(", ", unreadable.Select(SaveText.Title))}: My saves says why.");
+        if (hidden > 0)
+            lines.Add(SaveText.Hidden(hidden));
         ScanRows.Children.Add(new TextBlock
         {
-            Text = result.Games.Count == 0
-                ? "No Pokémon saves yet. Play a little and save in game, check the folders above, then scan again."
-                : $"Found {Plural(result.Games.Count, "game")}: {string.Join(", ", result.Games.Select(g => SaveText.Title(g)))}.",
+            Text = string.Join("\n", lines),
             TextWrapping = TextWrapping.Wrap,
             FontWeight = FontWeight.SemiBold,
             Margin = new Avalonia.Thickness(0, 4, 0, 0),

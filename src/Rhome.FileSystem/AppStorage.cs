@@ -11,7 +11,7 @@ namespace Rhome.FileSystem;
 /// &lt;root&gt;/bank.json               the bank
 /// &lt;root&gt;/setup.json              the save folders set up in first-run setup, and whether it's done
 /// &lt;root&gt;/saves.json              the saves the last scan found, for the launch check
-/// &lt;root&gt;/settings.json           how many backups to keep, and when the disclaimer was acknowledged
+/// &lt;root&gt;/settings.json           how many backups to keep, when the disclaimer was acknowledged, beta features
 /// &lt;root&gt;/backups/saves/&lt;id&gt;/     each save as it was before rhome wrote it
 /// &lt;root&gt;/backups/bank/            the bank as it was before each change
 /// &lt;root&gt;/backups/damaged/         bank files that couldn't be read, kept when a backup was restored over them (never cleared)

@@ -96,6 +96,33 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void Beta_features_are_off_until_turned_on_and_are_kept()
+    {
+        var settings = new Settings(platform);
+        settings.SetSaveBackups(4);
+        Assert.Equal([3], Enumerable.Range(1, 9).Where(g => settings.Current.Reads((byte)g)));
+
+        Assert.Equal("settings: reading Gen 4 saves (beta) is on", settings.SetReadGen4(true));
+        Assert.Equal("settings: reading Gen 5 saves (beta) is on", settings.SetReadGen5(true));
+        Assert.Equal("settings: reading Gen 4 saves (beta) is off", settings.SetReadGen4(false));
+
+        var again = new AppStorage(Path.Combine(root, "app")).Settings;
+        Assert.Equal([3, 5], Enumerable.Range(1, 9).Where(g => again.Reads((byte)g)));
+        Assert.Equal(4, again.SaveBackups);
+    }
+
+    [Fact]
+    public void A_beta_feature_that_cant_be_written_stays_as_it_was()
+    {
+        var blocked = Path.Combine(root, "blocked");
+        File.WriteAllText(blocked, "a file where the app's folder should be");
+        var settings = new Settings(new FakePlatform(blocked));
+
+        Assert.EndsWith("so reading Gen 4 saves (beta) stays off", settings.SetReadGen4(true), StringComparison.Ordinal);
+        Assert.False(settings.Current.ReadGen4);
+    }
+
+    [Fact]
     public void Changing_a_count_deletes_no_backups()
     {
         var save = Guid.NewGuid();

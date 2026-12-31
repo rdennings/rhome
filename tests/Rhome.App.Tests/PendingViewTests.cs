@@ -1,5 +1,6 @@
 using PKHeX.Core;
 using Rhome.Core;
+using Rhome.FileSystem;
 
 namespace Rhome.App.Tests;
 
@@ -12,7 +13,11 @@ public sealed class PendingViewTests : IDisposable
     readonly FakePlatform platform;
     MySaves saves = null!;
 
-    public PendingViewTests() => platform = new FakePlatform(Path.Combine(root, "app"));
+    public PendingViewTests()
+    {
+        platform = new FakePlatform(Path.Combine(root, "app"));
+        platform.Storage.SaveSettings(new AppSettings(ReadGen4: true, ReadGen5: true)); // the DS games are a beta feature
+    }
 
     public void Dispose() => Directory.Delete(root, recursive: true);
 

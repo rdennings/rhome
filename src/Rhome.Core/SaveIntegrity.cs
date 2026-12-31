@@ -42,14 +42,9 @@ public static class SaveIntegrity
     /// </summary>
     public static (DetectedSave? Save, string? Problem) Check(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.IsEmpty)
-            return (null, "is empty: there's no save in it.");
-
         var detected = SaveDetector.Detect(bytes);
         if (detected is null)
-            return (null, SaveUtil.IsSizeValid(bytes.Length)
-                ? "isn't a save rhome recognizes: it may be damaged, cut short, or have something added to the end."
-                : $"is {Bytes(bytes.Length)}, which isn't the size of a Pokémon save: it may be cut short, or have something added to the end.");
+            return (null, Unrecognized(bytes.Length));
 
         // Tested through SaveDetector.IsSupported (SaveDetectorTests) rather than from bytes: PKHeX's blank saves of
         // other generations (Gen 1/2, 6–9) aren't recognized from their own written bytes, and there are no fixtures
@@ -59,6 +54,16 @@ public static class SaveIntegrity
 
         return Damage(detected, bytes) is { } damage ? (null, damage) : (detected, null);
     }
+
+    /// <summary>
+    /// Why a file of this size that <see cref="SaveDetector"/> doesn't recognize isn't a save rhome can use, as the end
+    /// of a sentence that starts with its name.
+    /// </summary>
+    public static string Unrecognized(long size) =>
+        size == 0 ? "is empty: there's no save in it."
+        : size <= int.MaxValue && SaveUtil.IsSizeValid((int)size)
+            ? "isn't a save rhome recognizes: it may be damaged, cut short, or have something added to the end."
+            : $"is {Bytes(size)}, which isn't the size of a Pokémon save: it may be cut short, or have something added to the end.";
 
     /// <summary>
     /// What's wrong with a save of a game rhome works with, already detected from <paramref name="bytes"/>, as the end of
@@ -144,5 +149,5 @@ public static class SaveIntegrity
         return true;
     }
 
-    static string Bytes(int count) => count.ToString("N0", CultureInfo.InvariantCulture) + " bytes";
+    static string Bytes(long count) => count.ToString("N0", CultureInfo.InvariantCulture) + " bytes";
 }

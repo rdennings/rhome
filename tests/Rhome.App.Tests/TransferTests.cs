@@ -1,5 +1,6 @@
 using PKHeX.Core;
 using Rhome.Core;
+using Rhome.FileSystem;
 
 namespace Rhome.App.Tests;
 
@@ -12,7 +13,11 @@ public sealed class TransferTests : IDisposable
     readonly FakePlatform platform;
     MySaves saves = null!;
 
-    public TransferTests() => platform = new FakePlatform(Path.Combine(root, "app"));
+    public TransferTests()
+    {
+        platform = new FakePlatform(Path.Combine(root, "app"));
+        platform.Storage.SaveSettings(new AppSettings(ReadGen4: true, ReadGen5: true)); // the DS games are a beta feature
+    }
 
     public void Dispose() => Directory.Delete(root, recursive: true);
 
@@ -451,6 +456,36 @@ public sealed class TransferTests : IDisposable
         saves.Check();
 
         Assert.Equal(PlaceholderState.SaveGone, Placeholders.InMySaves(pending.Bank, kirlia, saves)?.State);
+    }
+
+    [Fact]
+    public async Task A_placeholder_whose_save_is_only_hidden_or_unreadable_isnt_stale()
+    {
+        // Clearing it would throw away the record of a Pokémon that's still in its save.
+        var pending = await Start();
+        var platinum = pending.Open(Opened(GameVersion.Pt));
+        var id = Guid.NewGuid();
+        Assert.True(pending.Stage(new ImportChange(platinum, new SaveSlot(null, 1), new BankSlot(1, 1), NewId: id), Now).Succeeded);
+        Assert.True(pending.Stage(new WithdrawChange(id, platinum, new SaveSlot(1, 5)), Now).Succeeded);
+        Assert.True(pending.Save(Now).Written);
+        saves.Check();
+        var out4 = pending.Bank.Pokemon.Single(p => p.Id == id);
+
+        platform.Storage.SaveSettings(platform.Storage.Settings with { ReadGen4 = false });
+        Assert.DoesNotContain(saves.Games, g => g.Save.Game == GameVersion.Pt);
+        var hidden = Placeholders.InMySaves(pending.Bank, out4, saves)!;
+        Assert.Equal(PlaceholderState.Out, hidden.State);
+        Assert.Contains("Beta features", hidden.Text, StringComparison.Ordinal);
+
+        File.WriteAllBytes(PlatinumPath, new byte[1000]);
+        saves.Check();
+        Assert.Equal(PlaceholderState.Out, Placeholders.InMySaves(pending.Bank, out4, saves)!.State);
+        saves.Scan(Now); // a full scan still knows what it was
+        Assert.Equal(PlaceholderState.Out, Placeholders.InMySaves(pending.Bank, out4, saves)!.State);
+
+        File.Delete(PlatinumPath);
+        saves.Check();
+        Assert.Equal(PlaceholderState.SaveGone, Placeholders.InMySaves(pending.Bank, out4, saves)!.State);
     }
 
     /// <summary>An import (issue #53) may know an opened save by another ID: the save is matched to it from then on.</summary>

@@ -4,17 +4,32 @@ using System.Text.Json.Serialization;
 namespace Rhome.FileSystem;
 
 /// <summary>
-/// What <c>settings.json</c> holds (issue #54): how many backups to keep, and when the user acknowledged the
-/// disclaimer. A field the file doesn't have takes its default, so an older or newer file still reads.
+/// What <c>settings.json</c> holds (issue #54): how many backups to keep, when the user acknowledged the disclaimer,
+/// and which beta features are on. A field the file doesn't have takes its default, so an older or newer file still reads.
 /// </summary>
 /// <param name="SaveBackups">How many backups to keep of each save.</param>
 /// <param name="BankSnapshots">How many snapshots of the bank to keep.</param>
 /// <param name="DisclaimerAccepted">When the user acknowledged the first-launch disclaimer; null until they have.</param>
+/// <param name="ReadGen4">Beta: My saves lists Gen 4 saves.</param>
+/// <param name="ReadGen5">Beta: My saves lists Gen 5 saves.</param>
 public sealed record AppSettings(
     int SaveBackups = AppSettings.DefaultBackups,
     int BankSnapshots = AppSettings.DefaultBackups,
-    DateTimeOffset? DisclaimerAccepted = null)
+    DateTimeOffset? DisclaimerAccepted = null,
+    bool ReadGen4 = false,
+    bool ReadGen5 = false)
 {
+    /// <summary>
+    /// Whether rhome lists and opens saves of this generation: Gen 3 always, Gen 4 and 5 when their beta feature is on.
+    /// </summary>
+    public bool Reads(byte generation) => generation switch
+    {
+        3 => true,
+        4 => ReadGen4,
+        5 => ReadGen5,
+        _ => false,
+    };
+
     /// <summary>What rhome kept before the setting existed.</summary>
     public const int DefaultBackups = 10;
 

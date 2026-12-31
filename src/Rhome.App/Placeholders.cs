@@ -122,8 +122,26 @@ public static class Placeholders
     /// The placeholder against My saves: is its save still there? Null when it isn't checked out, or when rhome can't
     /// tell, because My saves has never been scanned or couldn't be read.
     /// </summary>
-    public static PlaceholderStatus? InMySaves(Bank bank, BankPokemon record, MySaves saves) =>
-        InMySaves(bank, record, saves.Games, known: saves.ScannedAt is not null && saves.LoadProblem is null);
+    /// <remarks>
+    /// A save My saves doesn't list because its generation is turned off (<see cref="MySaves.AllGames"/>), or one that's
+    /// there but can't be read now (issue #158), isn't gone: clearing the placeholder would lose the Pokémon's record.
+    /// </remarks>
+    public static PlaceholderStatus? InMySaves(Bank bank, BankPokemon record, MySaves saves)
+    {
+        var status = InMySaves(bank, record, saves.AllGames, known: saves.ScannedAt is not null && saves.LoadProblem is null);
+        if (status is null || record.CheckedOut is not { } away || SaveOf(bank, away) is not { } save)
+            return status;
+        if (status.State == PlaceholderState.SaveGone)
+            return saves.AllUnreadable.Any(f => f.Was is { } was && Is(was, save))
+                ? new PlaceholderStatus(PlaceholderState.Out, $"{GameAndTrainer(save)} can't be read now, so rhome can't look for it there.")
+                : status;
+        return saves.Games.Any(g => Is(g.Save, save))
+            ? status
+            : new PlaceholderStatus(PlaceholderState.Out, $"{GameAndTrainer(save)} isn't shown in My saves. {SaveText.WorksWith}");
+    }
+
+    /// <summary>My saves knows each game by its game and trainer name: a save with both may well be this one.</summary>
+    static bool Is(SaveSummary found, BankSave save) => found.Game == save.Game && found.Trainer == save.Trainer.Name;
 
     /// <param name="games">The games in My saves.</param>
     /// <param name="known">False when the list can't be trusted to be complete: nothing is called gone then.</param>
@@ -131,9 +149,7 @@ public static class Placeholders
     {
         if (!known || record.CheckedOut is not { } away || SaveOf(bank, away) is not { } save)
             return null;
-        // My saves knows each game by its game and trainer name: a save with both may well be this one, so it isn't gone.
-        var listed = games.Any(g => (g.Loaded.Save ?? g.Copies.FirstOrDefault(c => c.Save is not null)?.Save) is { } s
-                                    && s.Game == save.Game && s.Trainer == save.Trainer.Name);
+        var listed = games.Any(g => Is(g.Save, save));
         return listed
             ? new PlaceholderStatus(PlaceholderState.Out, $"Open {GameAndTrainer(save)} from My saves to check on it.")
             : new PlaceholderStatus(PlaceholderState.SaveGone,

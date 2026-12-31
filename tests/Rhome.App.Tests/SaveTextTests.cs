@@ -65,7 +65,7 @@ public sealed class SaveTextTests
         var game = new FoundGame([roms, app], roms, LoadCertainty.Known);
 
         Assert.Contains("melonDS · next to the ROMs · Pokemon White.sav · empty", SaveText.Copy(game, roms), StringComparison.Ordinal);
-        Assert.EndsWith("not a save (empty?) · the emulator loads this one", SaveText.Copy(game, roms), StringComparison.Ordinal);
+        Assert.EndsWith("not a save (empty) · the emulator loads this one", SaveText.Copy(game, roms), StringComparison.Ordinal);
         Assert.EndsWith($"{app.Save!.PlayTime} played · the emulator ignores this one", SaveText.Copy(game, app), StringComparison.Ordinal);
     }
 

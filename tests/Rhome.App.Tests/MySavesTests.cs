@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using PKHeX.Core;
 using Rhome.Core;
+using Rhome.FileSystem;
 
 namespace Rhome.App.Tests;
 
@@ -12,7 +13,11 @@ public sealed class MySavesTests : IDisposable
     readonly string root = Directory.CreateTempSubdirectory("rhome-test-").FullName;
     readonly FakePlatform platform;
 
-    public MySavesTests() => platform = new FakePlatform(Path.Combine(root, "app"));
+    public MySavesTests()
+    {
+        platform = new FakePlatform(Path.Combine(root, "app"));
+        platform.Storage.SaveSettings(new AppSettings(ReadGen4: true, ReadGen5: true)); // the DS games are a beta feature
+    }
 
     public void Dispose() => Directory.Delete(root, recursive: true);
 
@@ -301,6 +306,109 @@ public sealed class MySavesTests : IDisposable
         var again = Restart();
         Assert.All(again.Check().Files, f => Assert.Equal(SaveChange.Same, f.Change)); // once only
         Assert.Equal([true, false], again.Games.Select(g => g.Damage is not null));
+    }
+
+    [Fact]
+    public async Task Only_gen_3_saves_are_listed_until_a_beta_feature_is_turned_on()
+    {
+        platform.Storage.SaveSettings(new AppSettings());
+        Put("melonds", "Platinum.sav", Fixture("platinum-us"), Day);
+        Put("melonds", "White.sav", Fixture("white"), Day);
+        Put("retroarch", "mGBA/Emerald.srm", Fixture("emerald"), Day);
+        var saves = new MySaves(await SetUp((MelonDS, "app", "melonds"), (RetroArch, "saves", "retroarch")), platform.Storage);
+        saves.Scan(DateTimeOffset.Now);
+
+        Assert.Equal([GameVersion.E], saves.Games.Select(g => g.Save.Game));
+        Assert.Equal(3, saves.AllGames.Count);
+        saves.Check();
+        Assert.Equal([GameVersion.E], Restart().Games.Select(g => g.Save.Game));
+        var platinum = saves.AllGames.Single(g => g.Save.Game == GameVersion.Pt);
+        Assert.Contains("Beta features", Assert.Throws<InvalidOperationException>(() => saves.Open(platinum)).Message, StringComparison.Ordinal);
+
+        // No new scan needed, in this run or the next.
+        platform.Storage.SaveSettings(new AppSettings(ReadGen4: true));
+        Assert.Equal([GameVersion.E, GameVersion.Pt], saves.Games.Select(g => g.Save.Game));
+        Assert.Equal([GameVersion.E, GameVersion.Pt], Restart().Games.Select(g => g.Save.Game));
+        saves.Open(platinum);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // a hack that keeps the official layout passes every check: only its name tells
+    public async Task A_save_named_like_a_hack_isnt_called_the_official_game_and_doesnt_open(bool sound)
+    {
+        var bytes = sound ? Fixture("leafgreen") : Damaged("leafgreen");
+        var path = Put("retroarch", "mGBA/Pokemon Unbound 2.1.0.srm", bytes, Day);
+        var saves = new MySaves(await SetUp((RetroArch, "saves", "retroarch")), platform.Storage);
+        saves.Scan(DateTimeOffset.Now);
+
+        var hack = Assert.Single(saves.Games);
+        Assert.Equal("Pokemon Unbound 2.1.0", SaveText.Title(hack));
+        Assert.Equal("RetroArch · RetroArch's saves folder · mGBA/Pokemon Unbound 2.1.0.srm", SaveText.Detail(hack));
+        Assert.Equal("⚠ This save looks like a ROM hack; rhome doesn't work with hacks yet.", SaveText.Warning(hack));
+        Assert.StartsWith("not opened: ", SaveText.Trouble(hack.Loaded), StringComparison.Ordinal);
+        var ex = Assert.Throws<InvalidOperationException>(() => saves.Open(hack));
+        Assert.Equal("Pokemon Unbound 2.1.0 looks like a ROM hack; rhome doesn't work with hacks yet. " +
+                     "rhome won't move Pokémon in or out of it.", ex.Message);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task A_renamed_save_opens()
+    {
+        Put("retroarch", "mGBA/my run.srm", Fixture("leafgreen"), Day);
+        var saves = new MySaves(await SetUp((RetroArch, "saves", "retroarch")), platform.Storage);
+        saves.Scan(DateTimeOffset.Now);
+
+        Assert.Null(SaveText.Warning(Assert.Single(saves.Games)));
+        saves.Open(saves.Games[0]);
+    }
+
+    [Fact]
+    public async Task A_known_save_that_cant_be_recognized_any_more_stays_listed_as_unreadable()
+    {
+        // Issue #158, with a name that says nothing, so only what it was tells.
+        var path = Put("retroarch", "mGBA/my run.srm", Fixture("emerald"), Day);
+        var saves = new MySaves(await SetUp((RetroArch, "saves", "retroarch")), platform.Storage);
+        saves.Scan(DateTimeOffset.Now);
+        var before = Assert.Single(saves.Games);
+        var cut = Fixture("emerald")[..100_000];
+        Put("retroarch", "mGBA/my run.srm", cut, Day.AddHours(1));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => saves.Open(before));
+        Assert.StartsWith($"{SaveText.Title(before)} is 100,000 bytes, which isn't the size of a Pokémon save", ex.Message, StringComparison.Ordinal);
+
+        foreach (var list in new[] { saves, Restart() })
+        {
+            Assert.Empty(list.Games);
+            var file = Assert.Single(list.Unreadable);
+            Assert.Equal(SaveText.Title(before), SaveText.Title(file));
+            Assert.Equal("⚠ Unreadable: this file is 100,000 bytes, which isn't the size of a Pokémon save: it may be cut short, or have " +
+                         "something added to the end. rhome won't open it or write to it.", SaveText.Warning(file));
+        }
+        saves.Scan(DateTimeOffset.Now);
+        Assert.Equal(SaveText.Title(before), SaveText.Title(Assert.Single(saves.Unreadable)));
+        Assert.Equal(cut, File.ReadAllBytes(path)); // never written
+        Assert.Equal(Day.AddHours(1), File.GetLastWriteTimeUtc(path));
+
+        Put("retroarch", "mGBA/my run.srm", Fixture("emerald"), Day.AddHours(2)); // restored
+        saves.Check();
+        Assert.Empty(saves.Unreadable);
+        Assert.Single(saves.Games);
+    }
+
+    [Fact]
+    public async Task An_unreadable_file_of_a_generation_thats_off_isnt_listed()
+    {
+        platform.Storage.SaveSettings(new AppSettings());
+        Put("melonds", "Pokemon Platinum.sav", new byte[1000], Day);
+        Put("retroarch", "mGBA/Pokemon Emerald.srm", new byte[1000], Day);
+        var saves = new MySaves(await SetUp((MelonDS, "app", "melonds"), (RetroArch, "saves", "retroarch")), platform.Storage);
+        saves.Scan(DateTimeOffset.Now);
+
+        Assert.Equal("Pokemon Emerald", SaveText.Title(Assert.Single(saves.Unreadable)));
+        platform.Storage.SaveSettings(new AppSettings(ReadGen4: true));
+        Assert.Equal(2, saves.Unreadable.Count);
     }
 
     [Fact]

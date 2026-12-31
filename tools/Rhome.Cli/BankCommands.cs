@@ -205,6 +205,12 @@ static class BankCommands
                 error.WriteLine($"{file.Name}: rhome only supports the GBA and DS games so far.");
                 return null;
             }
+            // The name never makes a save writable, but it can stop one from being written (issue #162).
+            if (SaveNames.Conflict(file.Name, detected.Game) is { } hack)
+            {
+                error.WriteLine($"{file.Name} {hack}");
+                return null;
+            }
 
             var trainer = new TrainerInfo(detected.Trainer, detected.Save.TID16, detected.Save.SID16);
             var known = bank.Saves.Where(s => s.Game == detected.Game && s.Trainer == trainer).ToList();

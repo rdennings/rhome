@@ -47,6 +47,8 @@ That is the smallest thing that delivers the "collection" feeling, the reason th
 - Gen 4 (DS): Diamond, Pearl, Platinum, HeartGold, SoulSilver
 - Gen 5 (DS): Black, White, Black 2, White 2
 
+For now My saves lists only Gen 3 (Rodney, 2026-12-31). Gen 4 and Gen 5 are switches under Settings → Beta features, off by default.
+
 **Platform:** Android only (the Thor is the reference device). Linux is the next platform (v1.2), ahead of Windows and Mac. The core is built to be portable from day one (see §4).
 
 **Loading saves**
@@ -58,6 +60,8 @@ That is the smallest thing that delivers the "collection" feeling, the reason th
 - **Known emulators list:** for each emulator, its Android package, default save folders, save file types and which copy it loads when there are two. It's data in the core, not code, so adding an emulator doesn't need new logic. MVP: melonDS and RetroArch (`.srm`), the two on the Thor. Linux paths join the same list in v1.2.
 - Found saves go in a **"My saves"** list (game, trainer, play time, where it is) so opening one is one tap.
 - **Every launch checks only the saves it already knows** (has each one changed or gone?), without listing folders: about 150 ms on the Thor, even with 2,800 ROMs in the ROM folder. New saves show up with a **Scan now** button. (Spike B: listing the ROM folder on every launch cost 0.4–2 s.)
+- **The file name is a second opinion** (#162): when it points to a ROM hack or to another game than the bytes do, the save is shown under its file name and isn't opened. The name never picks the game and never makes a save writable.
+- **Unreadable saves stay listed** (#158), with the reason, when the file was a Pokémon save before, is named after an official game, or was picked by hand.
 - **One game, two saves:** when a game has a save in more than one place, show both and say which one the emulator loads, so nobody edits the copy the game ignores.
 - Fallback: pick a save file by hand, for an emulator that isn't on the list.
 
