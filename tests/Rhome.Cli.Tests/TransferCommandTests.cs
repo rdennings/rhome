@@ -106,6 +106,20 @@ public sealed class TransferCommandTests : IDisposable
     }
 
     [Fact]
+    public void A_save_named_like_a_rom_hack_is_refused()
+    {
+        var hack = Copy("emerald", "Pokemon Emerald Kaizo.srm");
+        var before = File.ReadAllBytes(hack);
+
+        var (code, _, error) = Run("import", hack, "party:1");
+
+        Assert.Equal(Cli.Failed, code);
+        Assert.Contains("looks like a ROM hack", error);
+        Assert.Equal(before, File.ReadAllBytes(hack));
+        Assert.False(File.Exists(Bank));
+    }
+
+    [Fact]
     public void Every_change_backs_up_the_save_and_the_bank_first()
     {
         var platinum = Copy("platinum-us", "Platinum.sav");

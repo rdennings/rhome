@@ -79,6 +79,27 @@ public sealed class SaveScanTests
     }
 
     [Fact]
+    public void Only_files_that_should_be_pokemon_saves_are_reported_unreadable()
+    {
+        // Issue #158: an emulator's folder is full of other games' saves, which rhome has nothing to say about.
+        var saves = new MemoryFolder("saves")
+            .Add("mGBA/Pokemon - Emerald Version (U).srm", Fixtures.Bytes("emerald")[..100_000])
+            .Add("mGBA/Pokemon Ruby.srm", new byte[0x20000])
+            .Add("mGBA/Pokemon Sapphire.srm", []) // not saved yet
+            .Add("mGBA/Pokemon Pinball - Ruby & Sapphire (USA).srm", new byte[0x20000])
+            .Add("mGBA/Zelda.srm", new byte[0x20000]);
+        var picked = new MemoryFolder("mine.bin").Add("mine.bin", [1, 2, 3]);
+
+        var result = SaveScan.Run([Folder(RetroArch, "saves", saves), new ScanFolder(null, null, picked)]);
+
+        Assert.Empty(result.Games);
+        Assert.Equal(["mine", "Pokemon - Emerald Version (U)", "Pokemon Ruby"], result.Unreadable.Select(f => f.Title));
+        Assert.StartsWith("is 100,000 bytes", result.Unreadable[1].Unreadable, StringComparison.Ordinal);
+        Assert.StartsWith("isn't a save rhome recognizes", result.Unreadable[2].Unreadable, StringComparison.Ordinal);
+        Assert.DoesNotContain("mGBA/Pokemon - Emerald Version (U).srm", saves.Opened); // the wrong size: not even read
+    }
+
+    [Fact]
     public void Only_folders_as_deep_as_the_emulator_keeps_saves_are_used()
     {
         var saves = new MemoryFolder("app").Add("old/Platinum.sav", Fixtures.Bytes("platinum-us"));

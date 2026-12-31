@@ -25,7 +25,7 @@ public static class Disclaimer
 }
 
 /// <summary>
-/// The app's settings (issue #54): the disclaimer acknowledgement and how many backups to keep, kept in
+/// The app's settings (issue #54): the disclaimer acknowledgement, how many backups to keep and the beta features, kept in
 /// <c>settings.json</c> through <see cref="AppStorage"/>, which the backups read. Also the version About shows.
 /// </summary>
 public sealed class Settings(IAppPlatform platform)
@@ -77,6 +77,17 @@ public sealed class Settings(IAppPlatform platform)
             ? $"settings: {problem}, so rhome still keeps {Snapshots(Current.BankSnapshots)} of the bank"
             : $"settings: keep {Snapshots(count)} of the bank";
     }
+
+    /// <summary>Beta feature: whether My saves lists Gen 4 saves. Returns a line for the log.</summary>
+    public string SetReadGen4(bool on) => SetBeta("reading Gen 4 saves", Current with { ReadGen4 = on }, on);
+
+    /// <summary>Beta feature: whether My saves lists Gen 5 saves. Returns a line for the log.</summary>
+    public string SetReadGen5(bool on) => SetBeta("reading Gen 5 saves", Current with { ReadGen5 = on }, on);
+
+    string SetBeta(string what, AppSettings value, bool on) =>
+        Change(value) is { } problem
+            ? $"settings: {problem}, so {what} (beta) stays {(on ? "off" : "on")}"
+            : $"settings: {what} (beta) is {(on ? "on" : "off")}";
 
     /// <summary>
     /// The app's version, e.g. "0.1.0": the platform's (on Android the package's, from the release tag), else the

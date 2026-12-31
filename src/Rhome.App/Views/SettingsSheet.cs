@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
@@ -10,8 +11,9 @@ using Rhome.FileSystem;
 namespace Rhome.App.Views;
 
 /// <summary>
-/// Settings, over My saves (issue #54): how many backups to keep, setup again, bank export and import (issue #53), and
-/// About: the version, the licence, the repo, the disclaimer again, and where the sprites come from (issue #48).
+/// Settings, over My saves (issue #54): how many backups to keep, setup again, bank export and import (issue #53), the
+/// beta features (which other generations My saves lists), and About: the version, the licence, the repo, the
+/// disclaimer again, and where the sprites come from (issue #48).
 /// "Download sprites for my games" fills the sprite cache in one go, so rhome shows every Pokémon offline.
 /// </summary>
 public sealed class SettingsSheet : Border
@@ -45,6 +47,9 @@ public sealed class SettingsSheet : Border
 
     /// <summary>Raised when the user taps Set up again; the sheet has closed.</summary>
     public event Action? SetUpAgain;
+
+    /// <summary>Raised when a beta feature was turned on or off: My saves lists other saves now.</summary>
+    public event Action? BetaChanged;
 
     /// <summary>Whether Set up again can be tapped (not while My saves is scanning).</summary>
     public bool CanSetUpAgain
@@ -109,6 +114,17 @@ public sealed class SettingsSheet : Border
                                     "folder again. The folders already set up stay."));
         body.Children.Add(new WrapPanel { Children = { setUpAgain } });
         body.Children.Add(bankSection);
+        if (settings is not null)
+        {
+            body.Children.Add(Heading("Beta features"));
+            body.Children.Add(Paragraph("Not finished yet, so they're off unless you turn them on. rhome works with the Gen 3 games " +
+                                        "for now; these let it read saves from other generations too. Turning one off only hides " +
+                                        "its saves: nothing in them or in your bank changes."));
+            body.Children.Add(Toggle("Read Gen 4 saves", "Diamond, Pearl, Platinum, HeartGold and SoulSilver",
+                () => settings.Current.ReadGen4, settings.SetReadGen4));
+            body.Children.Add(Toggle("Read Gen 5 saves", "Black, White, Black 2 and White 2",
+                () => settings.Current.ReadGen5, settings.SetReadGen5));
+        }
         body.Children.Add(Heading("About rhome"));
         body.Children.Add(version);
         body.Children.Add(Paragraph("A Pokémon bank for emulator players: move Pokémon between your games and a collection that keeps everything they have."));
@@ -313,6 +329,37 @@ public sealed class SettingsSheet : Border
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { less, value, more } };
         DockPanel.SetDock(buttons, Dock.Right);
         return new DockPanel { MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left, Children = { buttons, text } };
+    }
+
+    /// <summary>A beta feature's switch; each change is saved at once and logged, and the switch shows what was saved.</summary>
+    Control Toggle(string label, string detail, Func<bool> get, Func<bool, string> set)
+    {
+        var toggle = new ToggleSwitch { OnContent = null, OffContent = null, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        void Update() => toggle.IsChecked = get();
+        toggle.IsCheckedChanged += (_, _) =>
+        {
+            var on = toggle.IsChecked == true;
+            if (on == get())
+                return; // Update, below
+            AppLog.Write(set(on));
+            Update();
+            BetaChanged?.Invoke();
+        };
+        refresh.Add(Update);
+        Update();
+
+        var text = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.7 },
+            },
+        };
+        AutomationProperties.SetName(toggle, label);
+        DockPanel.SetDock(toggle, Dock.Left);
+        return new DockPanel { Children = { toggle, text } };
     }
 
     void ShowDisclaimer(bool show)

@@ -16,6 +16,8 @@ namespace Rhome.App;
 /// <param name="Save">What it was then, damage included (issue #145; a file stored before that has neither
 /// <c>damage</c> nor <c>checked</c>, and is checked once by the next launch check); null for a copy that isn't a save
 /// (an empty file the emulator loads).</param>
+/// <param name="Unreadable">The file's <see cref="ScannedFile.Unreadable"/> (issue #158).</param>
+/// <param name="Was">The file's <see cref="ScannedFile.Was"/>.</param>
 public sealed record KnownFile(
     string Source,
     string? Emulator,
@@ -24,7 +26,9 @@ public sealed record KnownFile(
     string Path,
     long Size,
     DateTimeOffset Modified,
-    SaveSummary? Save);
+    SaveSummary? Save,
+    string? Unreadable = null,
+    SaveSummary? Was = null);
 
 /// <summary>What <c>saves.json</c> holds.</summary>
 /// <param name="ScannedAt">When the last full scan ran; null if none has since saves.json existed.</param>
@@ -42,12 +46,15 @@ public sealed record OpenedSave(FoundGame Game, DetectedSave Save, byte[] Bytes,
 /// The My saves list (PLAN.md §2 "Loading saves", issue #43). A full scan (the first one, and Scan now) lists the
 /// folders and keeps what it found in <c>saves.json</c>. Every launch then checks only those files
 /// (<see cref="SaveCheck"/>), never lists a folder, so it stays fast with thousands of ROMs next to the saves.
+/// Saves of every generation are kept, and the list shows those the settings say rhome reads
+/// (<see cref="AppSettings.Reads"/>), so turning a beta feature on or off needs no new scan.
 /// </summary>
 /// <remarks>
 /// Not thread-safe: the screens run one operation at a time, off the UI thread.
 /// </remarks>
 public sealed class MySaves
 {
+    readonly AppStorage storage;
     readonly FileOnDisk file;
     SavesState state;
     FolderMap? map;
@@ -55,9 +62,10 @@ public sealed class MySaves
     public MySaves(Setup setup, AppStorage storage)
     {
         Setup = setup;
+        this.storage = storage;
         file = storage.SavesFile;
         (state, LoadProblem) = Load(file);
-        Games = SaveScan.Group(Known(Map()));
+        Show(Known(Map()));
     }
 
     public Setup Setup { get; }
@@ -68,8 +76,23 @@ public sealed class MySaves
     /// <summary>When the last full scan ran, or null if none has: the list is then empty, and needs one.</summary>
     public DateTimeOffset? ScannedAt => state.ScannedAt;
 
-    /// <summary>The games as the last scan, check or open left them. Reading this does no I/O.</summary>
-    public IReadOnlyList<FoundGame> Games { get; private set; }
+    /// <summary>Every game rhome knows, also of generations it doesn't list now: a hidden save isn't gone.</summary>
+    public IReadOnlyList<FoundGame> AllGames { get; private set; } = [];
+
+    /// <summary>Every unreadable file rhome knows, like <see cref="AllGames"/>.</summary>
+    public IReadOnlyList<ScannedFile> AllUnreadable { get; private set; } = [];
+
+    /// <summary>The games to list, as the last scan, check or open left them. Reading this does no I/O.</summary>
+    public IReadOnlyList<FoundGame> Games => AllGames.Where(IsListed).ToList();
+
+    /// <summary>The files to list as unreadable (issue #158): they should be Pokémon saves, but rhome can't recognize them.</summary>
+    public IReadOnlyList<ScannedFile> Unreadable => AllUnreadable.Where(IsListed).ToList();
+
+    /// <summary>Whether rhome lists saves of this game's generation.</summary>
+    public bool IsListed(FoundGame game) => storage.Settings.Reads(game.Save.Generation);
+
+    /// <summary>Whether rhome lists files of this file's generation; one it can't tell the generation of is listed.</summary>
+    public bool IsListed(ScannedFile file) => file.Generation is not { } generation || storage.Settings.Reads(generation);
 
     /// <summary>
     /// The launch check: whether each known save changed or went, without listing any folder. Changed saves are read
@@ -80,7 +103,7 @@ public sealed class MySaves
         var folders = Map();
         var known = Known(folders);
         var result = SaveCheck.Run(known);
-        Games = result.Games;
+        (AllGames, AllUnreadable) = (result.Games, result.Unreadable);
         // Files of a folder that's no longer set up were left out of the check: forget them too.
         if (result.AnythingChanged || known.Count != state.Files.Count)
             Store(state with { Files = Remember(folders, result.Files.Where(f => f.Change != SaveChange.Gone).Select(f => f.File)) });
@@ -94,17 +117,19 @@ public sealed class MySaves
     public ScanResult Scan(DateTimeOffset now)
     {
         var folders = Map();
-        var result = SaveScan.Run(folders.All);
+        var known = Known(folders);
+        var result = SaveScan.Run(folders.All, known);
 
         // A folder that couldn't be scanned (SD card out) keeps the saves known in it, rather than forgetting them.
         var scanned = result.Folders.Where(f => f.State == FolderScanState.Scanned).Select(f => f.Folder)
             .ToHashSet(ReferenceEqualityComparer.Instance);
-        var files = Known(folders).Where(f => !scanned.Contains(f.Where))
+        var files = known.Where(f => !scanned.Contains(f.Where))
             .Concat(result.Games.SelectMany(g => g.Copies))
+            .Concat(result.Unreadable)
             .ToList();
 
         Store(new SavesState(now, Remember(folders, files)));
-        Games = SaveScan.Group(files);
+        Show(files);
         Setup.Finish();
         return result;
     }
@@ -113,8 +138,8 @@ public sealed class MySaves
     /// Opens a game's save: checks its copies first, so a save that changed since rhome last read it is read again
     /// (and checked for damage again, and the list updated), then reads the copy the emulator loads.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The save is gone, the copy the emulator loads isn't a save, or it's
-    /// damaged; the message says which.</exception>
+    /// <exception cref="InvalidOperationException">The save is gone, the copy the emulator loads isn't a save, it's
+    /// damaged, it's most likely a ROM hack's, or it's of a generation rhome doesn't list; the message says which.</exception>
     /// <exception cref="IOException">The save couldn't be read.</exception>
     /// <exception cref="UnauthorizedAccessException">rhome no longer has access to it.</exception>
     public OpenedSave Open(FoundGame game)
@@ -127,15 +152,23 @@ public sealed class MySaves
                 .Concat(check.Files.Where(f => f.Change != SaveChange.Gone).Select(f => f.File))
                 .ToList();
             Store(state with { Files = Remember(folders, files) });
-            Games = SaveScan.Group(Known(folders));
+            Show(Known(folders));
         }
 
         var title = SaveText.Title(game);
+        if (check.Unreadable.FirstOrDefault() is { } unreadable)
+            throw new InvalidOperationException(SaveText.Refused(unreadable));
         var now = check.Games.FirstOrDefault()
             ?? throw new InvalidOperationException($"{title} is gone from {game.Loaded.Where.Name}. If it moved, tap Scan now.");
         if (now.LoadedCopyIsNotASave)
             throw new InvalidOperationException(
-                $"{title}: the copy {now.Loaded.Where.Name} loads, {now.Loaded.Entry.RelativePath}, isn't a save (it's empty?), so there's nothing to open.");
+                $"{title}: the copy {now.Loaded.Where.Name} loads, {now.Loaded.Entry.RelativePath}, isn't a save ({(now.Loaded.Entry.Size == 0 ? "it's empty" : "it may be damaged")}), so there's nothing to open.");
+        // Changed into another game's save since the list was drawn.
+        if (!IsListed(now))
+            throw new InvalidOperationException($"{SaveText.Title(now)} is a Gen {now.Save.Generation} save. {SaveText.WorksWith}");
+        // Before the damage: a hack's save often fails the official game's checksums without being damaged (issue #162).
+        if (now.LikelyHack is not null)
+            throw new InvalidOperationException(SaveText.Refused(now));
         // Marked damaged by the scan or check, and not changed since (issue #145). PendingChanges.Open checks the bytes
         // read below again, for a save that went bad between the check and the read.
         if (now.Damage is not null)
@@ -148,13 +181,19 @@ public sealed class MySaves
         return new OpenedSave(now, detected, bytes, check.In(SaveChange.Changed).Any());
     }
 
+    void Show(IReadOnlyCollection<ScannedFile> files)
+    {
+        AllGames = SaveScan.Group(files);
+        AllUnreadable = SaveScan.Unreadable(files, AllGames);
+    }
+
     static bool Same(ScannedFile a, ScannedFile b) => ReferenceEquals(a.Where, b.Where) && a.Entry.Id == b.Entry.Id;
 
     /// <summary>The known files whose folder is still set up, as scanned files in it.</summary>
     List<ScannedFile> Known(FolderMap folders) =>
         state.Files
             .Select(f => folders.Find(f) is { } where
-                ? new ScannedFile(where, new FolderEntry(f.Id, f.Path, f.Size, f.Modified), f.Save)
+                ? new ScannedFile(where, new FolderEntry(f.Id, f.Path, f.Size, f.Modified), f.Save, f.Unreadable, f.Was)
                 : null)
             .OfType<ScannedFile>()
             .ToList();
@@ -162,7 +201,7 @@ public sealed class MySaves
     static IReadOnlyList<KnownFile> Remember(FolderMap folders, IEnumerable<ScannedFile> files) =>
         files
             .Select(f => folders.SourceOf(f.Where) is { } s
-                ? new KnownFile(s.Id, s.Emulator, s.Folder, f.Entry.Id, f.Entry.RelativePath, f.Entry.Size, f.Entry.LastModified, f.Save)
+                ? new KnownFile(s.Id, s.Emulator, s.Folder, f.Entry.Id, f.Entry.RelativePath, f.Entry.Size, f.Entry.LastModified, f.Save, f.Unreadable, f.Was)
                 : null)
             .OfType<KnownFile>()
             .ToList();

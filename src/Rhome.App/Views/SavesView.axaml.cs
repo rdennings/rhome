@@ -27,6 +27,7 @@ public partial class SavesView : UserControl, IDualScreen
     readonly SettingsSheet sheet;
     bool busy;
     string? notice;
+    readonly string? nothingFound;
 
     /// <summary>Raised when the user taps Set up again in Settings.</summary>
     public event Action? SetUpAgain;
@@ -43,18 +44,23 @@ public partial class SavesView : UserControl, IDualScreen
     {
         InitializeComponent();
         sheet = new SettingsSheet(settings);
+        nothingFound = EmptyText.Text;
         sheet.SetUpAgain += () => SetUpAgain?.Invoke();
+        sheet.BetaChanged += () => ShowGames();
         ScanButton.Click += (_, _) => _ = Run(ScanAsync);
         BankButton.Click += (_, _) => OpenBank?.Invoke();
         SettingsButton.Click += (_, _) => sheet.Show();
         Root.Children.Add(sheet);
         SavesList.SelectionChanged += (_, _) =>
         {
-            if ((SavesList.SelectedItem as Control)?.Tag is FoundGame game)
-            {
-                SavesList.SelectedItem = null;
+            var tapped = (SavesList.SelectedItem as Control)?.Tag;
+            if (tapped is null)
+                return;
+            SavesList.SelectedItem = null;
+            if (tapped is FoundGame game)
                 _ = OpenAsync(game);
-            }
+            else if (tapped is ScannedFile file)
+                ShowGames(null, [SaveText.Refused(file)]);
         };
     }
 
@@ -96,12 +102,12 @@ public partial class SavesView : UserControl, IDualScreen
         foreach (var file in result.In(SaveChange.CheckedForDamage))
             AppLog.Write($"read once to check for damage: {file.Entry.RelativePath} in {file.Where.Name}");
         var read = result.In(SaveChange.Changed).Concat(result.In(SaveChange.CheckedForDamage));
-        foreach (var file in read.Where(f => f.Save is { IsDamaged: true }))
-            AppLog.Write(SaveText.Damaged(file));
+        foreach (var trouble in read.Select(SaveText.Trouble).OfType<string>())
+            AppLog.Write(trouble);
         foreach (var problem in result.Problems)
             AppLog.Write(problem);
 
-        var notices = result.In(SaveChange.Gone).Select(SaveText.Gone).ToList();
+        var notices = result.In(SaveChange.Gone).Where(saves.IsListed).Select(SaveText.Gone).ToList();
         if (unreachable.Count > 0)
             notices.Add(SaveText.CantReach(unreachable.Select(f => f.Name)));
         ShowGames($"Checked in {result.Took.TotalMilliseconds:0} ms", notices);
@@ -113,8 +119,8 @@ public partial class SavesView : UserControl, IDualScreen
         foreach (var folder in result.Folders)
             AppLog.Write($"scanned {folder.Folder.Access.DisplayName}: {folder.State}, {folder.Files} files, " +
                          $"{folder.Saves} saves, {folder.Took.TotalMilliseconds:0} ms{(folder.Error is null ? "" : ": " + folder.Error)}");
-        foreach (var file in result.Games.SelectMany(g => g.Copies).Where(f => f.Save is { IsDamaged: true }))
-            AppLog.Write(SaveText.Damaged(file));
+        foreach (var trouble in result.Games.SelectMany(g => g.Copies).Concat(result.Unreadable).Select(SaveText.Trouble).OfType<string>())
+            AppLog.Write(trouble);
         foreach (var problem in result.Problems)
             AppLog.Write(problem);
 
@@ -144,28 +150,33 @@ public partial class SavesView : UserControl, IDualScreen
         }
     }
 
-    /// <summary>Redraws the list from <see cref="MySaves.Games"/>.</summary>
+    /// <summary>One row: the title, where it is, and an amber line when rhome won't open it (tapping it says why).</summary>
+    static Control Row(object tag, string title, string detail, string? warning)
+    {
+        var item = new StackPanel { Tag = tag };
+        item.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold });
+        item.Children.Add(new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75 });
+        if (warning is not null)
+        {
+            var line = new TextBlock { Text = warning, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+            line.Classes.Add("problem");
+            item.Children.Add(line);
+        }
+        return item;
+    }
+
+    /// <summary>Redraws the list from <see cref="MySaves.Games"/> and <see cref="MySaves.Unreadable"/>.</summary>
     void ShowGames(string? status = null, IReadOnlyList<string>? notices = null)
     {
         if (saves is null)
             return;
-        var games = saves.Games;
-        SavesList.ItemsSource = games.Select(g =>
-        {
-            var item = new StackPanel { Tag = g };
-            item.Children.Add(new TextBlock { Text = SaveText.Title(g), FontWeight = FontWeight.SemiBold });
-            item.Children.Add(new TextBlock { Text = SaveText.Detail(g), TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75 });
-            if (SaveText.Damaged(g) is { } damaged)
-            {
-                // Amber, like the other warnings; tapping it says why it doesn't open (MySaves.Open).
-                var warning = new TextBlock { Text = damaged, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
-                warning.Classes.Add("problem");
-                item.Children.Add(warning);
-            }
-            return item;
-        }).ToList();
-        SavesHeader.Text = $"My saves ({games.Count})";
-        EmptyText.IsVisible = games.Count == 0 && saves.ScannedAt is not null;
+        var rows = saves.Games.Select(g => Row(g, SaveText.Title(g), SaveText.Detail(g), SaveText.Warning(g)))
+            .Concat(saves.Unreadable.Select(f => Row(f, SaveText.Title(f), SaveText.Detail(f), SaveText.Warning(f))))
+            .ToList();
+        SavesList.ItemsSource = rows;
+        SavesHeader.Text = $"My saves ({rows.Count})";
+        EmptyText.IsVisible = rows.Count == 0 && saves.ScannedAt is not null;
+        EmptyText.Text = saves.AllGames.Count > 0 ? SaveText.Hidden(saves.AllGames.Count) : nothingFound;
 
         if (status is not null || StatusText.Text is null)
             StatusText.Text = string.Join(" · ", new[]

@@ -64,6 +64,8 @@ rhome works on the saves your emulators already use, where they already are. The
 2. **Give access:** for each emulator folder, tap **Give access**. The system folder picker opens in the right place; tap **Use this folder**, then **Allow**. For melonDS this includes your ROM folder, because melonDS saves next to the ROMs. Using an emulator rhome doesn't know? **Pick a save file** by hand instead.
 3. **First scan:** rhome looks through those folders and works out each game from the save itself. Tap **Done** and your games are in **My saves**.
 
+My saves lists **Gen 3** games (Ruby, Sapphire, Emerald, FireRed, LeafGreen) for now. Gen 4 and Gen 5 saves are beta: turn them on under **Settings → Beta features**. A save rhome can't use stays in the list with the reason: it's damaged, it can't be read, or its file name points to a ROM hack (rhome doesn't work with hacks yet).
+
 After that, each launch only checks the saves it already knows. Tap **Scan now** after you start a new game, and **Settings → Set up again** after installing another emulator.
 
 ### Your data
@@ -76,7 +78,7 @@ Everything rhome keeps is in `Android/data/io.github.rdennings.rhome/files/` on 
 | `backups/saves/` | each game save as it was before rhome wrote it (the last 10 per save, or what you set in **Settings**) |
 | `backups/bank/` | the bank as it was before each change (the last 10, or what you set in **Settings**) |
 | `setup.json`, `saves.json` | the folders from setup and the saves found; safe to lose after a reinstall |
-| `settings.json` | how many backups to keep, and that you've read the disclaimer |
+| `settings.json` | how many backups to keep, which beta features are on, and that you've read the disclaimer |
 | `sprites/` | sprites downloaded from PokeAPI; rhome fetches them again if they're gone |
 
 **Export your bank** from **Settings → Export bank** in My saves: the system picker saves it as one plain JSON file (the same format as `bank.json`) anywhere you like, a cloud drive included. **Import bank** reads one back. It checks the file first, asks before replacing your bank, and keeps the old one in `backups/bank/`. Export before switching devices or reinstalling.
